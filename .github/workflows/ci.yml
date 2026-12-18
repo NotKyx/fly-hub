@@ -1,0 +1,44 @@
+name: Pruebas
+
+# Compila y prueba Fly Hub (Rust + Tauri) en cada cambio. Todo corre contra el servidor
+# OpenRGB simulado y los datos guardados en tests/fixtures: nunca toca hardware real.
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md", "docs/**"]
+  pull_request:
+    branches: [main]
+    paths-ignore: ["**.md", "docs/**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: src-tauri
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      # El motor OpenRGB no está en el repositorio; Tauri solo necesita que la carpeta exista.
+      - name: Carpeta del motor vacía
+        shell: bash
+        run: mkdir -p engine/OpenRGB && touch engine/OpenRGB/.keep
+      - name: Revisar la interfaz (sintaxis)
+        working-directory: ui
+        run: |
+          node --check app.js
+          node --check bridge.js
+      - name: Compilar
+        run: cargo build --locked --all-targets
+      - name: Pruebas
+        run: cargo test --locked

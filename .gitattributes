@@ -1,0 +1,13 @@
+* text=auto
+
+*.md text eol=lf
+*.yml text eol=lf
+*.nsh text eol=crlf
+*.nsi text eol=crlf
+
+*.bin binary
+*.bmp binary
+*.icns binary
+*.ico binary
+*.png binary
+*.woff2 binary

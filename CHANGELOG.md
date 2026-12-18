@@ -1,0 +1,41 @@
+# Historial de cambios
+
+Fly Hub está en pruebas y mejora constante. Aquí se anota lo que cambia en cada versión.
+
+## 4.2.5 · 18 de diciembre de 2026
+
+Primera versión pública.
+
+- Se agregaron los avisos de licencia de la tipografía y de las bibliotecas incluidas.
+- El programa ya no contiene rutas del equipo donde se compiló.
+
+## 4.2.4
+
+- Las animaciones de Fly Hub, como la lluvia en memorias XPG, se retoman solas al abrir la app o después de actualizar.
+
+## 4.2.3
+
+- La carpeta de instalación queda protegida contra cambios de usuarios sin permisos de administrador.
+- El motor de luces se cierra siempre junto con Fly Hub.
+- Si falla una actualización, ahora se puede reintentar.
+- Si falla la búsqueda de componentes, se conserva la lista anterior.
+
+## 4.2.0 a 4.2.2
+
+- Colores puros y selector de color completo.
+- Memorias iguales vinculadas y sincronizadas.
+- Ventana de actualización con progreso.
+- Animaciones más suaves, mejor manejo con teclado y respeto por la opción de reducir movimiento.
+
+## 4.1
+
+- Efectos por zona en placas ASRock y efectos propios de cada fabricante.
+- Efecto Lluvia con dos colores.
+- Favoritos, ajustes, pantalla de carga e instalador propio.
+- Menor consumo: la ventana deja de dibujar cuando está oculta.
+
+## 4.0
+
+- Fly Hub rehecho desde cero con Rust y Tauri.
+- Asistente de inicio, escenas, deshacer e importación desde Fly Hub 3.
+- Actualizaciones firmadas.

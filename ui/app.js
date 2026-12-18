@@ -1,0 +1,1206 @@
+'use strict';
+const api = window.FlyHub;
+const $ = (s, r = document) => r.querySelector(s);
+const el = (tag, props = {}, ...kids) => {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k === 'class') n.className = v;
+    else if (k === 'style') n.style.cssText = v;
+    else if (k.startsWith('on')) n.addEventListener(k.slice(2), v);
+    else if (v === true) n.setAttribute(k, '');
+    else if (v !== false && v != null) n.setAttribute(k, v);
+  }
+  for (const k of kids.flat()) if (k != null) n.append(k);
+  return n;
+};
+const icon = (id) => {
+  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  s.setAttribute('aria-hidden', 'true');
+  const u = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+  u.setAttribute('href', '#i-' + id);
+  s.append(u);
+  return s;
+};
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// ---------- Catálogo ----------
+const EFFECTS = [
+  { id: 'static', name: 'Fijo', hw: true, color: true, speed: false },
+  { id: 'breathing', name: 'Respiración', hw: true, color: true, speed: true },
+  { id: 'cycle', name: 'Ciclo de color', hw: true, color: false, speed: true },
+  { id: 'wave', name: 'Ola', hw: false, color: true, speed: true },
+  { id: 'rain', name: 'Lluvia', hw: false, color: true, speed: true, rain: true },
+  { id: 'off', name: 'Apagado', hw: true, color: false, speed: false },
+];
+const fx = (id) => EFFECTS.find((e) => e.id === id) || EFFECTS[0];
+// Efectos por zona: los mismos de Fly Hub 3 (ids compatibles con su configuración).
+const ZONE_FX = [
+  { id: 'solid', name: 'Fijo', color: true, speed: false },
+  { id: 'breathing', name: 'Respiración', color: true, speed: true },
+  { id: 'strobe', name: 'Destello', color: true, speed: true },
+  { id: 'music', name: 'Pulso', color: true, speed: true },
+  { id: 'scan', name: 'Escáner', color: true, speed: true },
+  { id: 'cycling', name: 'Ciclo', color: false, speed: true },
+  { id: 'rainbow', name: 'Arcoíris', color: false, speed: true },
+  { id: 'wave', name: 'Ola de color', color: false, speed: true },
+  { id: 'spring', name: 'Resorte', color: false, speed: true },
+  { id: 'stack', name: 'Pila', color: false, speed: true },
+  { id: 'cram', name: 'Desde el centro', color: false, speed: true },
+  { id: 'neon', name: 'Neón', color: false, speed: true },
+  { id: 'random', name: 'Aleatorio', color: false, speed: true },
+  { id: 'water', name: 'Agua', color: false, speed: true },
+  { id: 'off', name: 'Apagado', color: false, speed: false },
+];
+const zfx = (id) => ZONE_FX.find((e) => e.id === id) || ZONE_FX[0];
+// Placas ASRock por USB: cada zona corre el efecto oficial de la placa, como en Fly Hub 3.
+// Solo Fijo, Respiración, Destello, Pila y Neón usan tu color; Pulso y Neón van a su ritmo.
+const HW_COLOR = new Set(['solid', 'breathing', 'strobe', 'stack', 'neon']);
+const ZONE_FX_HW = ZONE_FX.map((e) => ({ ...e, hw: true, color: HW_COLOR.has(e.id), speed: !['solid', 'off', 'music', 'neon'].includes(e.id) }));
+const zoneFxList = (d) => (d.hardwareZones ? ZONE_FX_HW : ZONE_FX);
+// Colores puros: en un LED, cualquier mezcla de los otros canales se ve pastel.
+const SWATCHES = ['#FF0000', '#FF4000', '#FFB000', '#00FF00', '#00E0C8', '#00FFFF', '#0080FF', '#0000FF', '#8000FF', '#FF00FF', '#FFFFFF'];
+const THEMES = [
+  { id: 'neon', name: 'Fly Neón', desc: 'Turquesa fijo', look: { effect: 'static', color: '#00E0C8', brightness: 100, speed: 50 }, g: 'linear-gradient(90deg,#00e0c8,#65ded5)' },
+  { id: 'white', name: 'Blanco puro', desc: 'Blanco fijo, limpio', look: { effect: 'static', color: '#FFFFFF', brightness: 85, speed: 50 }, g: 'linear-gradient(90deg,#e9f3f8,#ffffff)' },
+  { id: 'ocean', name: 'Océano', desc: 'Azul que respira', look: { effect: 'breathing', color: '#0050FF', brightness: 100, speed: 35 }, g: 'linear-gradient(90deg,#0b3d91,#3a7bff,#65ded5)' },
+  { id: 'fire', name: 'Fuego', desc: 'Naranjo que respira', look: { effect: 'breathing', color: '#FF3000', brightness: 100, speed: 55 }, g: 'linear-gradient(90deg,#ff2d2d,#ff8a3d,#ffd23f)' },
+  { id: 'rainbow', name: 'Arcoíris', desc: 'Ciclo de todos los colores', look: { effect: 'cycle', color: '#FF4D6D', brightness: 100, speed: 45 }, g: 'linear-gradient(90deg,#f55,#fd5,#5f8,#5ef,#58f,#c6f)' },
+  { id: 'off', name: 'Apagado', desc: 'Sin luces', look: { effect: 'off', color: '#000000', brightness: 0, speed: 50 }, g: 'linear-gradient(90deg,#0c252f,#102b35)' },
+];
+const DEFAULT_SCENES = [
+  { id: 'game', name: 'Juego', look: { effect: 'cycle', color: '#FF4D6D', brightness: 100, speed: 70 } },
+  { id: 'work', name: 'Trabajo', look: { effect: 'static', color: '#FFFFFF', brightness: 60, speed: 50 } },
+  { id: 'night', name: 'Noche', look: { effect: 'breathing', color: '#8A00FF', brightness: 25, speed: 20 } },
+];
+const KIND = { board: { icon: 'board', label: 'Placa base' }, gpu: { icon: 'gpu', label: 'Tarjeta gráfica' }, ram: { icon: 'ram', label: 'Memoria RAM' }, other: { icon: 'device', label: 'Dispositivo' } };
+
+// Nombres de zona legibles (OpenRGB los reporta en inglés).
+const ZONE_NAMES = [
+  [/^pch$/i, 'Chipset (PCH)'], [/io/i, 'Tapa del panel I/O'], [/pcb/i, 'Borde de la placa'],
+  [/addressable.*1|argb.*1/i, 'Conector ARGB 1'], [/addressable.*2|argb.*2/i, 'Conector ARGB 2'],
+  [/rgb.*1/i, 'Conector RGB 1'], [/rgb.*2/i, 'Conector RGB 2'],
+];
+const zoneLabel = (z) => (ZONE_NAMES.find(([re]) => re.test(z)) || [null, z])[1];
+
+// ---------- Estado ----------
+let devices = [];
+let settings = null;
+const undoStack = [];
+let undoTimer = 0;
+let selected = { id: null, zone: null };
+const clone = (o) => JSON.parse(JSON.stringify(o));
+const defaultApp = () => ({ showOnStartup: true, trayMode: true });
+const freshSettings = () => ({
+  version: 2, firstRunDone: false, power: true, activeScene: null,
+  global: { ...THEMES[0].look }, devices: {}, favorites: [], app: defaultApp(),
+  scenes: DEFAULT_SCENES.map((s) => ({ id: s.id, name: s.name, global: { ...s.look }, devices: {} })),
+});
+// Componentes iguales (las dos XPG): se pueden vincular para que compartan un solo estilo.
+// Vinculados, todos usan la configuración del primero, así que cambiar uno cambia todos.
+const twinKey = (d) => `${d.kind}|${d.name.replace(/\s*[·#]\s*\d+\s*$/, '')}`;
+const twinsOf = (d) => devices.filter((x) => x.writable && twinKey(x) === twinKey(d));
+const linked = (d) => !!(settings.links && settings.links[twinKey(d)]) && twinsOf(d).length > 1;
+const cfgId = (id) => { const d = devices.find((x) => x.id === id); return d && linked(d) ? twinsOf(d)[0].id : id; };
+const devCfg = (id) => (settings.devices[cfgId(id)] ||= { follow: true, ...settings.global });
+function setLinked(d, on) {
+  const key = twinKey(d), mates = twinsOf(d);
+  change(() => {
+    if (on) {
+      // El que estás mirando pasa a ser el estilo de todos.
+      const look = structuredClone(devCfg(d.id));
+      settings.links = { ...(settings.links || {}), [key]: true };
+      settings.devices[mates[0].id] = look;
+    } else {
+      const look = devCfg(d.id);
+      delete settings.links[key];
+      // Cada uno se queda con el estilo que tenían juntos y vuelve a ser independiente.
+      for (const m of mates) settings.devices[m.id] = structuredClone(look);
+    }
+  });
+}
+const controlled = (d) => d.writable && !devCfg(d.id).untouched;
+const zoneLook = (c, z) => (c.zones ||= {})[z] ||= { effect: 'solid', color: c.color || settings.global.color, brightness: 100, speed: 50 };
+const zonesOn = (d, c = devCfg(d.id)) => d.zoneStudio && !c.follow && c.zoneMode;
+// Efecto propio del componente (sus modos de hardware, como "Rain" en la RAM Corsair).
+const nativeOn = (d, c = devCfg(d.id)) => !d.hardwareZones && !c.follow && c.nativeMode && c.native && (d.nativeModes || []).some((m) => m.name === c.native.mode);
+// Nombres en español de los efectos del fabricante (ASRock, Corsair...).
+const NATIVE_NAMES = { 'Breathing': 'Respiración', 'Strobe': 'Destello', 'Spectrum Cycle': 'Ciclo', 'Random': 'Aleatorio', 'Music': 'Música',
+  'Wave': 'Ola de color', 'Spring': 'Resorte', 'Stack': 'Pila', 'Cram': 'Desde el centro', 'Scan': 'Escáner', 'Neon': 'Neón', 'Water': 'Agua',
+  'Rainbow': 'Arcoíris', 'Color Shift': 'Cambio de color', 'Color Pulse': 'Pulso de color', 'Rainbow Wave': 'Ola arcoíris', 'Color Wave': 'Ola de color',
+  'Visor': 'Visor', 'Rain': 'Lluvia', 'Marquee': 'Marquesina', 'Sequential': 'Secuencial', 'Flashing': 'Destello', 'Chase': 'Persecución',
+  'Chase Fade': 'Persecución suave', 'Random Flicker': 'Parpadeo aleatorio', 'Color Cycle': 'Ciclo de color' };
+const nativeName = (n) => NATIVE_NAMES[n] || n;
+const DIRECTIONS = [['Izquierda', 0], ['Derecha', 1], ['Arriba', 2], ['Abajo', 3]];
+
+// ---------- Color ----------
+const hexOk = (h) => /^#[0-9a-f]{6}$/i.test(h);
+const hexToRgb = (h) => { const n = parseInt(h.slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255]; };
+const rgbToHex = ([r, g, b]) => '#' + [r, g, b].map((v) => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, '0')).join('').toUpperCase();
+const hexToHue = (hex) => {
+  const [r0, g0, b0] = hexToRgb(hex), r = r0 / 255, g = g0 / 255, b = b0 / 255;
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+  if (!d) return 0;
+  const h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return Math.round((h * 60 + 360) % 360);
+};
+const hsv = (h, s = 1, v = 1) => {
+  h = ((h % 360) + 360) % 360;
+  const c = v * s, x = c * (1 - Math.abs(((h / 60) % 2) - 1)), m = v - c;
+  const [r, g, b] = h < 60 ? [c, x, 0] : h < 120 ? [x, c, 0] : h < 180 ? [0, c, x] : h < 240 ? [0, x, c] : h < 300 ? [x, 0, c] : [c, 0, x];
+  return [(r + m) * 255, (g + m) * 255, (b + m) * 255];
+};
+const hueToHex = (h) => rgbToHex(hsv(h));
+const mul = (c, k) => c.map((v) => v * k);
+const allSwatches = () => [...SWATCHES, ...(settings.favorites || []).filter((f) => !SWATCHES.includes(f))];
+
+// ---------- Plan ----------
+function effectiveLook(d) {
+  if (!settings.power) return { effect: 'off', color: '#000000', brightness: 0, speed: 0 };
+  const c = devCfg(d.id);
+  if (nativeOn(d, c)) return { effect: 'native', color: c.native.colors[0] || '#FFFFFF', colors: c.native.colors, brightness: c.brightness, speed: c.speed };
+  return c.follow ? settings.global : c;
+}
+const pick = ({ effect, color, brightness, speed, color2, direction }) => ({ effect, color, brightness, speed,
+  ...(effect === 'rain' ? { color2: color2 || RAIN_COLOR2, direction: direction || 'down' } : {}) });
+// Lluvia: las gotas alternan entre el color elegido y este, como la de la RAM Corsair.
+const RAIN_COLOR2 = '#FF0000';
+// Look de zona: además indica si un efecto multicolor usa el color elegido.
+const zpick = ({ effect, color, brightness, speed, mono }) => ({ effect, color, brightness, speed, mono: !!mono });
+const MULTI_FX = new Set(['cycling', 'random', 'wave', 'spring', 'stack', 'cram', 'neon', 'water', 'rainbow']);
+function buildPlan() {
+  const items = devices.filter(controlled).map((d) => {
+    const c = devCfg(d.id);
+    if (settings.power && zonesOn(d, c)) {
+      return { deviceId: d.id, effect: 'static', color: c.color || '#FFFFFF', brightness: 100, speed: 50,
+        zones: d.zones.map((z) => ({ name: z, ...zpick(zoneLook(c, z)) })) };
+    }
+    if (settings.power && nativeOn(d, c)) {
+      const n = c.native;
+      return { deviceId: d.id, effect: 'native', color: n.colors[0] || '#FFFFFF', brightness: c.brightness, speed: c.speed,
+        native: { mode: n.mode, colors: [...n.colors], direction: n.direction } };
+    }
+    return { deviceId: d.id, ...pick(effectiveLook(d)) };
+  });
+  return { items, needsBackground: items.some(animated) };
+}
+// Efectos que dibuja Fly Hub cuadro a cuadro: se detienen cuando la app se cierra.
+function animated(i) {
+  const d = devices.find((x) => x.id === i.deviceId);
+  if (i.zones) return i.zones.some((z) => z.effect !== 'solid' && z.effect !== 'off');
+  return (i.effect === 'wave' || i.effect === 'rain') && d && d.animatable;
+}
+// Al abrir Fly Hub (o tras una actualización) esos efectos quedaron congelados: se retoman.
+// Lo demás sigue funcionando solo en cada componente y no se vuelve a escribir.
+async function resumeAnimations() {
+  const items = buildPlan().items.filter(animated);
+  if (!items.length) return;
+  // Si mientras tanto el usuario cambió algo, su cambio ya lleva todo el estilo.
+  if (applying || applyTimer) return;
+  applying = true;
+  try { await api.apply({ items, needsBackground: true }); }
+  catch (e) { toast(errText(e)); }
+  finally { applying = false; if (applyAgain) flush(); }
+}
+
+// Al arrastrar un control solo se envía el último estado: nunca hay dos envíos a la vez.
+let applyTimer = 0, applying = false, applyAgain = false;
+async function flush() {
+  if (applying) { applyAgain = true; return; }
+  applying = true;
+  try {
+    do {
+      applyAgain = false;
+      try {
+        const res = await api.apply(buildPlan());
+        if (res && res.failures && res.failures.length) toast(`No se pudo aplicar en ${res.failures.length} componente(s): ${res.failures[0].message}`);
+      } catch (e) { toast(errText(e)); }
+    } while (applyAgain);
+  } finally { applying = false; }
+  saveSettings();
+}
+const saveSettings = () => api.saveSettings(settings).catch(() => toast('No se pudo guardar la configuración.'));
+// `light`: cambios mientras se arrastra un control (brillo, velocidad, tono). No se redibujan los
+// paneles: así el control no se suelta, la lista no salta arriba y nada se reinicia. La vista
+// previa lee la configuración en cada cuadro, así que igual se ve el cambio al instante.
+function commit({ clearScene = true, light = false } = {}) {
+  if (clearScene) settings.activeScene = null;
+  $('#undo-btn').disabled = undoStack.length === 0;
+  if (!light) renderAll();
+  clearTimeout(applyTimer);
+  applyTimer = setTimeout(flush, 140);
+}
+function snapshot() {
+  // Agrupa los cambios rápidos (arrastrar un control) en un solo paso de deshacer.
+  if (!undoTimer) undoStack.push(clone(settings));
+  if (undoStack.length > 40) undoStack.shift();
+  clearTimeout(undoTimer);
+  undoTimer = setTimeout(() => { undoTimer = 0; }, 600);
+}
+function change(fn) { snapshot(); fn(); commit(); }
+function undo() {
+  if (!undoStack.length) return;
+  settings = undoStack.pop();
+  commit({ clearScene: false });
+}
+const errText = (e) => (typeof e === 'string' ? e : e && e.message) || 'Algo falló al hablar con el motor.';
+
+// ---------- Vista previa interactiva ----------
+const SVGNS = 'http://www.w3.org/2000/svg';
+const sv = (tag, a = {}) => { const n = document.createElementNS(SVGNS, tag); for (const k in a) { if (k === 'style') n.style.cssText = a[k]; else n.setAttribute(k, a[k]); } return n; };
+let regions = [];
+
+// Partes de la placa según el nombre de la zona.
+const BOARD_PARTS = [
+  { re: /io/i, shape: { x: 74, y: 44, w: 34, h: 74 }, segs: 3, dir: 'v' },
+  { re: /^pch$/i, shape: { x: 206, y: 186, w: 34, h: 30 }, segs: 5, dir: 'h' },
+  { re: /pcb/i, shape: { x: 268, y: 46, w: 4, h: 190 }, segs: 14, dir: 'v' },
+  { re: /addressable.*1|argb.*1/i, shape: { x: 70, y: 20, w: 228, h: 4 }, segs: 16, dir: 'h', strip: true },
+  { re: /addressable.*2|argb.*2/i, shape: { x: 320, y: 40, w: 4, h: 230 }, segs: 16, dir: 'v', strip: true },
+  { re: /rgb.*1/i, shape: { x: 84, y: 244, w: 10, h: 6 }, segs: 1, dir: 'h' },
+  { re: /rgb.*2/i, shape: { x: 100, y: 244, w: 10, h: 6 }, segs: 1, dir: 'h' },
+];
+
+function addRegion(svg, d, zone, shape, segs, dir, label) {
+  const g = sv('g', { class: 'part', tabindex: '0', role: 'button', 'data-id': d.id, 'aria-label': label, style: `--o:${regions.length}` });
+  if (zone) g.dataset.zone = zone;
+  const hit = sv('rect', { class: 'part-hit', x: shape.x - 5, y: shape.y - 5, width: shape.w + 10, height: shape.h + 10 });
+  const glow = sv('rect', { class: 'led-glow', x: shape.x, y: shape.y, width: shape.w, height: shape.h });
+  g.append(hit, glow);
+  const cells = [];
+  for (let i = 0; i < segs; i++) {
+    const a = dir === 'v'
+      ? { x: shape.x, y: shape.y + (shape.h / segs) * i, width: shape.w, height: shape.h / segs - (segs > 1 ? 1 : 0) }
+      : { x: shape.x + (shape.w / segs) * i, y: shape.y, width: shape.w / segs - (segs > 1 ? 1 : 0), height: shape.h };
+    const r = sv('rect', { class: 'led', ...a });
+    cells.push(r); g.append(r);
+  }
+  g.addEventListener('click', () => selectPart(d.id, zone));
+  g.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selectPart(d.id, zone); } });
+  g.addEventListener('pointerenter', () => showTag(g, label));
+  g.addEventListener('pointerleave', hideTag);
+  g.addEventListener('focus', () => showTag(g, label));
+  g.addEventListener('blur', hideTag);
+  svg.append(g);
+  regions.push({ g, glow, cells, id: d.id, zone, order: regions.length, last: [] });
+}
+
+function renderPreview() {
+  const svg = $('#pc-preview');
+  svg.replaceChildren();
+  regions = [];
+  const defs = sv('defs');
+  const pat = sv('pattern', { id: 'hatch', width: 5, height: 5, patternUnits: 'userSpaceOnUse', patternTransform: 'rotate(45)' });
+  pat.append(sv('rect', { width: 2, height: 5, fill: '#24414b' }));
+  defs.append(pat);
+  svg.append(defs);
+  // Gabinete y placa.
+  svg.append(sv('path', { class: 'case', d: 'M40 8H318L342 32V306L328 322H40L24 306V24Z' }));
+  svg.append(sv('path', { class: 'case-inner', d: 'M48 30H300V290H48Z' }));
+  svg.append(sv('rect', { class: 'mobo', x: 64, y: 38, width: 212, height: 220 }));
+  svg.append(sv('rect', { class: 'socket', x: 128, y: 62, width: 54, height: 54 }));
+  svg.append(sv('rect', { class: 'socket-in', x: 140, y: 74, width: 30, height: 30 }));
+  svg.append(sv('path', { class: 'trace-line', d: 'M182 89H198M155 116V140M90 140H250M90 170H200' }));
+  const label = (x, y, t) => { const n = sv('text', { class: 'part-label', x, y }); n.textContent = t; svg.append(n); };
+
+  const boards = devices.filter((d) => d.kind === 'board');
+  const rams = devices.filter((d) => d.kind === 'ram');
+  const gpus = devices.filter((d) => d.kind === 'gpu');
+  const others = devices.filter((d) => d.kind === 'other');
+
+  for (const d of boards) {
+    const used = new Set();
+    for (const z of d.zones) {
+      const p = BOARD_PARTS.find((b, i) => !used.has(i) && b.re.test(z));
+      if (!p) continue;
+      used.add(BOARD_PARTS.indexOf(p));
+      addRegion(svg, d, d.zoneStudio ? z : null, p.shape, p.segs, p.dir, `${d.name} · ${zoneLabel(z)}`);
+    }
+    if (!used.size) addRegion(svg, d, null, BOARD_PARTS[1].shape, 5, 'h', d.name);
+    label(206, 230, 'PLACA');
+  }
+  rams.slice(0, 4).forEach((d, i) => addRegion(svg, d, null, { x: 204 + i * 14, y: 52, w: 8, h: 92 }, 5, 'v', d.name));
+  if (rams.length) label(204, 158, 'RAM');
+  gpus.slice(0, 2).forEach((d, i) => {
+    const y = 162 + i * 42;
+    svg.append(sv('path', { class: 'gpu-body', d: `M78 ${y}H196L202 ${y + 6}V${y + 26}H78Z` }));
+    svg.append(sv('circle', { class: 'fan', cx: 108, cy: y + 13, r: 9 }));
+    svg.append(sv('circle', { class: 'fan', cx: 160, cy: y + 13, r: 9 }));
+    addRegion(svg, d, null, { x: 78, y: y + 28, w: 124, h: 4 }, 10, 'h', d.name);
+    label(78, y + 44, 'GPU');
+  });
+  others.slice(0, 1).forEach((d) => addRegion(svg, d, null, { x: 48, y: 300, w: 60, h: 6 }, 6, 'h', d.name));
+  paintPreview(performance.now() / 1000, true);
+}
+
+function showTag(g, text) {
+  const tag = $('#hover-tag');
+  const fig = $('.preview').getBoundingClientRect();
+  const r = g.getBoundingClientRect();
+  tag.textContent = text;
+  tag.hidden = false;
+  const x = Math.min(Math.max(r.left + r.width / 2 - fig.left, 70), fig.width - 70);
+  tag.style.left = x + 'px';
+  tag.style.top = Math.max(r.top - fig.top - 30, 6) + 'px';
+}
+function hideTag() { $('#hover-tag').hidden = true; }
+
+function selectPart(id, zone) {
+  selected = { id, zone };
+  openRows.clear();
+  openRows.add(id);
+  const d = devices.find((x) => x.id === id);
+  const c = d && devCfg(d.id);
+  if (d && zone && controlled(d) && !zonesOn(d, c)) {
+    // Tocar una zona de la placa abre su editor por zonas.
+    snapshot();
+    if (c.follow) Object.assign(c, pick(settings.global));
+    c.follow = false;
+    c.zoneMode = true;
+    for (const z of d.zones) zoneLook(c, z);
+    commit();
+  } else {
+    renderAll();
+  }
+  requestAnimationFrame(() => {
+    const row = document.querySelector(`.device[data-id="${CSS.escape(id)}"]`);
+    if (row) row.scrollIntoView({ block: 'nearest', behavior: reduceMotion ? 'auto' : 'smooth' });
+  });
+}
+
+// Mismos efectos que el núcleo (aproximados para la vista previa).
+const pingPong = (v) => { const w = v % 2; return w <= 1 ? w : 2 - w; };
+const rndHue = (i, step) => { const v = Math.sin((i + 1) * 12.9898 + (step + 1) * 78.233) * 43758.5453; return (v - Math.floor(v)) * 360; };
+function zonePixel(look, i, pos, t) {
+  const out = zonePixelRaw(look, i, pos, t);
+  if (!look.mono || !MULTI_FX.has(look.effect)) return out;
+  // Igual que `tint` del motor: el dibujo del efecto en el color elegido.
+  const [r, g, b] = out; const mx = Math.max(r, g, b);
+  if (mx <= 0) return [0, 0, 0];
+  const mn = Math.min(r, g, b), d = mx - mn;
+  const h = d === 0 ? 0 : mx === r ? 60 * ((((g - b) / d) % 6 + 6) % 6) : mx === g ? 60 * ((b - r) / d + 2) : 60 * ((r - g) / d + 4);
+  return mul(hexToRgb(hexOk(look.color) ? look.color : '#FFFFFF'), (mx / 255) * (0.25 + 0.75 * (0.5 + 0.5 * Math.cos(h * Math.PI / 180))));
+}
+function zonePixelRaw(look, i, pos, t) {
+  const color = hexToRgb(hexOk(look.color) ? look.color : '#FFFFFF');
+  const p = t * (0.15 + (look.speed / 100) * 2.35);
+  switch (look.effect) {
+    case 'off': return [0, 0, 0];
+    case 'breathing': return mul(color, 0.18 + 0.82 * ((Math.sin(p * Math.PI * 2) + 1) / 2));
+    case 'strobe': return p % 1 < 0.18 ? color : [0, 0, 0];
+    case 'cycling': return hsv(p * 90);
+    case 'random': return hsv(rndHue(i, Math.floor(p * 2)));
+    case 'music': return mul(color, 0.18 + 0.82 * Math.min(1, Math.max(0, (Math.sin(p * Math.PI * 2) + Math.sin(p * Math.PI * 5.2) * 0.45 + 1.45) / 2.9)));
+    case 'wave': return hsv(pos * 360 + p * 105);
+    case 'spring': { const d = Math.abs(pos - pingPong(p)); return mul(hsv(pos * 210 + p * 120), 0.22 + 0.78 * Math.max(0, 1 - Math.min(d, 1 - d) * 3) ** 2); }
+    case 'stack': return pos <= pingPong(p * 0.65) ? hsv(pos * 280 + p * 75) : [0, 0, 0];
+    case 'cram': return hsv(Math.abs(pos - 0.5) * 500 + p * 125);
+    case 'scan': return mul(color, Math.max(0.06, Math.max(0, 1 - Math.abs(pos - pingPong(p)) * 9) ** 2));
+    case 'neon': return hsv(rndHue(i, Math.floor(p * 0.55)), 0.9);
+    case 'water': { const k = (Math.sin(pos * Math.PI * 4 - p * Math.PI * 2) + 1) / 2; return [77 * k, 58 + 171 * k, 190 + 65 * k]; }
+    case 'rainbow': return hsv(pos * 360 + p * 110);
+    default: return color;
+  }
+}
+function globalPixel(look, order, pos, t) {
+  const color = hexToRgb(hexOk(look.color) ? look.color : '#FFFFFF');
+  const hz = 0.15 + 0.85 * (look.speed / 100);
+  switch (look.effect) {
+    case 'off': return [0, 0, 0];
+    case 'native': {
+      // Vista aproximada de un efecto propio: recorre sus colores.
+      const cs = (look.colors && look.colors.length ? look.colors : [look.color]).filter(hexOk);
+      if (cs.length < 2) return mul(color, 0.55 + 0.45 * Math.sin(t * hz * Math.PI * 2 - pos * 6) ** 2);
+      const k = (t * hz * 1.5 + pos * 2 + order * 0.3) % cs.length;
+      const a = hexToRgb(cs[Math.floor(k)]), b = hexToRgb(cs[(Math.floor(k) + 1) % cs.length]), f = k % 1;
+      return a.map((v, j) => v + (b[j] - v) * f);
+    }
+    case 'breathing': return mul(color, 0.15 + 0.85 * ((Math.sin(t * hz * Math.PI * 2) + 1) / 2));
+    case 'cycle': return hsv(t * hz * 120 + pos * 30);
+    case 'wave': return mul(color, 0.25 + 0.75 * (0.5 + 0.5 * Math.sin(t * hz * Math.PI * 2 - order * 0.9)));
+    case 'rain': return rainPixel(look, order, pos, t);
+    default: return color;
+  }
+}
+// Mismo dibujo que `rain_frame` del motor (como la Lluvia de la RAM Corsair), sobre 6 LEDs.
+const hash01 = (x) => { const v = Math.sin(x * 12.9898) * 43758.5453; return v - Math.floor(v); };
+function rainPixel(look, order, pos, t) {
+  const n = 6, tail = n * 0.9, span = n + tail + n * 0.25;
+  const hz = 0.3 + (look.speed / 100);
+  const led = (look.direction === 'up' ? 1 - pos : pos) * (n - 1);
+  const [c1, c2] = [look.color, look.color2 || RAIN_COLOR2].map((h) => hexToRgb(hexOk(h) ? h : '#FFFFFF'));
+  const phase = t * hz * span, cycle = Math.floor(phase / span);
+  const head = phase - cycle * span - hash01(cycle * 31) * n * 0.2;
+  const d = head - led;
+  if (d < 0 || d >= tail) return [0, 0, 0];
+  const k = 1 - d / tail, mix = Math.min(1, Math.max(0, (k - 0.7) / 0.15));
+  return mul(c2.map((v, i) => v + (c1[i] - v) * mix), k);
+}
+function paintPreview(t, force = false) {
+  const tt = reduceMotion ? 0 : t;
+  for (const r of regions) {
+    const d = devices.find((x) => x.id === r.id);
+    if (!d) continue;
+    const c = devCfg(d.id);
+    const isSel = selected.id === r.id && (!r.zone || !selected.zone || selected.zone === r.zone);
+    r.g.classList.toggle('selected', isSel);
+    const ctl = controlled(d);
+    r.g.classList.toggle('untouched', !ctl);
+    if (!ctl) {
+      if (force) for (const cell of r.cells) cell.setAttribute('fill', 'url(#hatch)');
+      if (r.glowOp !== '0') { r.glow.setAttribute('opacity', '0'); r.glowOp = '0'; }
+      continue;
+    }
+    let look, perZone = false;
+    if (settings.power && r.zone && zonesOn(d, c)) { look = zoneLook(c, r.zone); perZone = true; } else look = effectiveLook(d);
+    // Placa por USB: Pila y Neón usan tu color; los demás efectos multicolor, sus propios colores.
+    let bri = (look.brightness ?? 100) / 100;
+    if (perZone && d.hardwareZones) { look = { ...look, mono: HW_COLOR.has(look.effect) }; if (!HW_COLOR.has(look.effect)) bri = 1; }
+    let sum = [0, 0, 0];
+    r.cells.forEach((cell, i) => {
+      const pos = r.cells.length > 1 ? i / r.cells.length : 0.5;
+      const rgb = mul(perZone ? zonePixel(look, i + r.order * 7, pos, tt) : globalPixel(look, r.order, pos, tt), bri);
+      sum = sum.map((v, k) => v + rgb[k]);
+      const hex = rgbToHex(rgb);
+      if (force || r.last[i] !== hex) { cell.setAttribute('fill', hex === '#000000' ? '#10252d' : hex); r.last[i] = hex; }
+    });
+    // El halo lleva desenfoque, que es lo más caro de redibujar: se actualiza
+    // pocas veces por segundo y solo si cambió de verdad.
+    if (!force && t - (r.glowAt || 0) < 0.25) continue;
+    r.glowAt = t;
+    const avg = sum.map((v) => Math.round(v / r.cells.length / 8) * 8);
+    const fill = rgbToHex(avg), op = (Math.max(...avg) / 255 * 0.75).toFixed(1);
+    if (force || r.glowFill !== fill) { r.glow.setAttribute('fill', fill); r.glowFill = fill; }
+    if (force || r.glowOp !== op) { r.glow.setAttribute('opacity', op); r.glowOp = op; }
+  }
+}
+// La vista previa es solo una guía: 20 cuadros por segundo bastan y gastan
+// mucho menos. Con la ventana oculta o minimizada no se dibuja nada.
+// WebView2 no siempre se entera de que la ventana está oculta, así que Fly Hub
+// se lo avisa (`shown`) y aquí se pausa todo, también las animaciones CSS.
+let lastPaint = 0, loopOn = false, shown = true;
+const paused = () => document.hidden || !shown;
+function previewLoop(now) {
+  if (paused()) { loopOn = false; return; }
+  if (now - lastPaint > 50 && !$('#app').hidden) { lastPaint = now; paintPreview(now / 1000); }
+  requestAnimationFrame(previewLoop);
+}
+function startPreview() {
+  document.documentElement.classList.toggle('paused', paused());
+  if (!loopOn && !paused()) { loopOn = true; requestAnimationFrame(previewLoop); }
+}
+function setShown(v) { shown = v !== false; startPreview(); }
+document.addEventListener('visibilitychange', startPreview);
+
+// ---------- Editor de estilo (efecto, color, brillo, velocidad) ----------
+function lookEditor(look, onChange, { effects = EFFECTS, compact = false } = {}) {
+  const f = effects.find((e) => e.id === look.effect) || effects[0];
+  const wrap = el('div', { class: compact ? 'controls compact' : 'controls' });
+  wrap.append(el('div', { class: 'field' }, el('span', { class: 'label' }, 'Efecto'),
+    el('div', { class: 'segmented' + (effects.length > 6 ? ' dense' : ''), role: 'radiogroup', 'aria-label': 'Efecto' },
+      effects.map((e) => el('button', { class: 'seg', role: 'radio', 'aria-checked': String(look.effect === e.id), onclick: () => onChange({ effect: e.id }) }, e.name)))));
+  if (f.color) wrap.append(colorField(look.color, (color, grouped) => onChange({ color }, grouped), { label: f.rain ? 'Color de las gotas' : 'Color' }));
+  if (f.rain) {
+    wrap.append(colorField(look.color2 || RAIN_COLOR2, (color2, grouped) => onChange({ color2 }, grouped), { label: 'Segundo color (la estela)', favorite: false }));
+    const dir = look.direction || 'down';
+    wrap.append(el('div', { class: 'field' }, el('span', { class: 'label' }, 'Dirección'),
+      el('div', { class: 'segmented', role: 'radiogroup', 'aria-label': 'Dirección' },
+        [['Abajo', 'down'], ['Arriba', 'up']].map(([label, v]) => el('button', { class: 'seg', role: 'radio', 'aria-checked': String(dir === v), onclick: () => onChange({ direction: v }) }, label)))));
+  }
+  else if (compact && !f.hw && MULTI_FX.has(look.effect)) {
+    // Efectos multicolor: sus propios colores, o el dibujo en el color que elijas.
+    wrap.append(colorField(look.mono ? look.color : null, (color, grouped) => onChange({ color, mono: true }, grouped),
+      { multi: !look.mono, onMulti: () => onChange({ mono: false }) }));
+  }
+  if (look.effect !== 'off') {
+    const sliders = el('div', { class: 'field two' });
+    // `true` mientras se arrastra, 'end' al soltar.
+    if (!f.hw || f.color) sliders.append(slider('Brillo', look.brightness, (v) => onChange({ brightness: v }, true), (v) => onChange({ brightness: v }, 'end')));
+    if (f.speed) sliders.append(slider('Velocidad', look.speed, (v) => onChange({ speed: v }, true), (v) => onChange({ speed: v }, 'end')));
+    if (sliders.children.length) wrap.append(sliders);
+  }
+  return wrap;
+}
+function slider(name, value, onInput, onDone = null) {
+  const out = el('output', {}, value + ' %');
+  const r = el('input', { type: 'range', min: 0, max: 100, value, 'aria-label': name, style: `--p:${value}%` });
+  r.addEventListener('input', () => { r.style.setProperty('--p', r.value + '%'); out.textContent = r.value + ' %'; onInput(+r.value); });
+  if (onDone) r.addEventListener('change', () => onDone(+r.value));
+  return el('label', { class: 'slider' }, el('span', { class: 'label' }, name, out), r);
+}
+// Selector de color: colores puros, tus favoritos, el selector de Windows para cualquier
+// color, un deslizador de tono y el código. El cuadro grande siempre muestra el color real.
+function colorField(current, onColor, { multi = null, onMulti = null, label = 'Color', favorite = true } = {}) {
+  current = hexOk(current || '') ? current.toUpperCase() : null;
+  const sw = el('div', { class: 'swatches', role: 'radiogroup', 'aria-label': 'Colores' },
+    onMulti ? el('button', { class: 'sw multi', role: 'radio', title: 'Colores del efecto', 'aria-label': 'Colores del efecto', 'aria-checked': String(!!multi), onclick: onMulti }) : null,
+    allSwatches().map((c) => el('button', { class: 'sw', style: `--c:${c}`, role: 'radio', 'aria-label': `Color ${c}`, title: c, 'aria-checked': String(current === c && !multi), onclick: () => onColor(c) })),
+    favorite ? el('button', { class: 'sw add', title: 'Guardar este color en favoritos', 'aria-label': 'Guardar color en favoritos', onclick: () => addFavorite(shown) }, icon('plus')) : null);
+  let shown = current || '#FFFFFF';
+  const show = (v) => {
+    shown = v;
+    pick.style.setProperty('--c', v);
+    native.value = v.toLowerCase();
+    hex.value = v; hex.removeAttribute('aria-invalid');
+    for (const b of sw.querySelectorAll('.sw:not(.add):not(.multi)')) b.setAttribute('aria-checked', String(b.title === v));
+  };
+  const native = el('input', { type: 'color', value: shown.toLowerCase(), 'aria-label': 'Elegir cualquier color' });
+  native.addEventListener('input', () => { const v = native.value.toUpperCase(); show(v); onColor(v, true); });
+  native.addEventListener('change', () => { const v = native.value.toUpperCase(); show(v); onColor(v, 'end'); });
+  const pick = el('label', { class: 'pick', title: 'Elegir cualquier color', style: `--c:${shown}` }, native, icon('drop'));
+  const hue = el('input', { type: 'range', class: 'hue', min: 0, max: 359, value: hexToHue(shown), 'aria-label': 'Tono' });
+  hue.addEventListener('input', () => { const v = hueToHex(+hue.value); show(v); onColor(v, true); });
+  hue.addEventListener('change', () => onColor(hueToHex(+hue.value), 'end'));
+  const hex = el('input', { value: current || '', placeholder: '#FFFFFF', maxlength: 7, spellcheck: 'false', autocomplete: 'off', 'aria-label': 'Código de color' });
+  hex.addEventListener('change', () => {
+    let v = hex.value.trim().toUpperCase(); if (!v.startsWith('#')) v = '#' + v;
+    if (hexOk(v)) { show(v); onColor(v); } else hex.setAttribute('aria-invalid', 'true');
+  });
+  return el('div', { class: 'field' }, el('span', { class: 'label' }, label), sw,
+    el('div', { class: 'color-row' }, pick, hue, el('label', { class: 'hex' }, hex)));
+}
+function addFavorite(color) {
+  if (!hexOk(color)) return;
+  settings.favorites ||= [];
+  if (SWATCHES.includes(color) || settings.favorites.includes(color)) { toast('Ese color ya está entre tus colores.'); return; }
+  settings.favorites.push(color);
+  saveSettings();
+  renderAll(); renderSettings();
+  toast(`${color} guardado en favoritos.`);
+}
+
+// ---------- Todo el PC ----------
+function renderGlobal() {
+  const g = settings.global;
+  const ed = lookEditor(g, (patch, grouped) => setGlobal(patch, grouped));
+  const host = $('.pc-body .controls');
+  const hint = el('p', { class: 'hint' });
+  const f = fx(g.effect);
+  hint.textContent = g.effect === 'off' ? 'Todas las luces que siguen al PC quedan apagadas.'
+    : f.hw ? 'Corre en el propio hardware: Fly Hub no necesita quedar abierto.'
+    : 'Este efecto mantiene Fly Hub en los iconos ocultos para animarlo.';
+  hint.dataset.tone = f.hw ? '' : 'warn';
+  ed.firstChild.append(hint);
+  host.replaceWith(ed);
+
+  const ctl = devices.filter(controlled);
+  const following = ctl.filter((d) => devCfg(d.id).follow);
+  const scope = $('#scope');
+  scope.replaceChildren();
+  if (!ctl.length) scope.append('Sin componentes controlados');
+  else if (following.length === ctl.length) scope.append(`Controla los ${ctl.length} componentes`);
+  else {
+    scope.append(el('span', {}, `Controla ${following.length} de ${ctl.length} componentes`),
+      el('button', { class: 'link', onclick: syncAll }, icon('sync'), 'Sincronizar todo'));
+  }
+  scope.dataset.tone = following.length === 0 && ctl.length ? 'warn' : '';
+
+  const p = $('#power-btn');
+  p.setAttribute('aria-pressed', String(!settings.power));
+  p.querySelector('span').textContent = settings.power ? 'Apagar todo' : 'Encender todo';
+}
+function setGlobal(patch, grouped = false) {
+  snapshot();
+  Object.assign(settings.global, patch);
+  if (!settings.power) settings.power = true;
+  commit({ light: grouped && settings.power });
+  if (!grouped) $('#undo-btn').disabled = false;
+}
+function syncAll() {
+  change(() => {
+    for (const d of devices.filter((x) => x.writable)) {
+      const c = devCfg(d.id);
+      c.follow = true; c.zoneMode = false; delete c.untouched; delete c.note;
+    }
+  });
+  toast('Todos los componentes siguen ahora a Todo el PC.', 'Deshacer', undo);
+}
+
+// ---------- Escenas ----------
+function renderScenes() {
+  $('#scene-list').replaceChildren(...settings.scenes.map((s) => el('button', {
+    class: 'scene', 'aria-pressed': String(settings.activeScene === s.id),
+    onclick: () => { snapshot(); settings.global = { ...s.global }; for (const [id, c] of Object.entries(s.devices)) settings.devices[id] = clone(c); settings.power = true; settings.activeScene = s.id; commit({ clearScene: false }); },
+  }, el('i', { style: `--c:${s.global.effect === 'cycle' ? 'linear-gradient(90deg,#f55,#5ef,#c6f)' : s.global.color}` }), s.name)));
+}
+function saveScene() {
+  const n = settings.scenes.filter((s) => s.id.startsWith('mine-')).length + 1;
+  const scene = { id: 'mine-' + Date.now(), name: `Mi escena ${n}`, global: { ...settings.global }, devices: clone(settings.devices) };
+  snapshot();
+  settings.scenes.push(scene);
+  settings.activeScene = scene.id;
+  commit({ clearScene: false });
+  toast(`Guardada como "${scene.name}".`, 'Deshacer', undo);
+}
+
+// ---------- Componentes ----------
+const openRows = new Set();
+const swatchOf = (look) => look.effect === 'off' ? 'transparent' : look.effect === 'native' ? `linear-gradient(90deg,${(look.colors.length > 1 ? look.colors : [look.color, look.color]).join(',')})` : look.effect === 'cycle' ? 'linear-gradient(90deg,#f55,#5ef,#c6f)' : look.color;
+function renderDevices({ animate = false } = {}) {
+  const list = $('#device-list');
+  const top = list.scrollTop;
+  list.classList.toggle('settled', !animate && list.childElementCount > 0);
+  const ctl = devices.filter(controlled).length;
+  $('#dev-count').textContent = `${devices.length} detectados · ${ctl} con Fly Hub`;
+  list.replaceChildren(...devices.map((d, i) => {
+    const c = devCfg(d.id);
+    const open = openRows.has(d.id);
+    const zoned = zonesOn(d, c);
+    const ledColor = !controlled(d) ? 'transparent' : zoned ? 'linear-gradient(90deg,#5ef,#fd5,#c6f)' : swatchOf(effectiveLook(d));
+    const mode = !d.writable ? null : c.untouched ? 'Sin cambios' : c.follow ? 'Sigue al PC' : zoned ? 'Por zonas' : nativeOn(d, c) ? nativeName(c.native.mode) : 'Personalizado';
+    const row = el('button', { class: 'dev-row', 'aria-expanded': String(open), onclick: () => { if (open) { openRows.delete(d.id); selected = { id: null, zone: null }; } else { openRows.clear(); openRows.add(d.id); selected = { id: d.id, zone: null }; } renderDevices({ animate: true }); paintPreview(performance.now() / 1000, true); } },
+      el('span', { class: 'dev-icon', style: `--led:${ledColor}` }, icon(KIND[d.kind].icon)),
+      el('span', { style: 'min-width:0' },
+        el('span', { class: 'dev-name' }, d.name),
+        el('span', { class: 'dev-meta' }, KIND[d.kind].label, linked(d) ? ' · Vinculada' : null, d.writable ? null : el('span', { class: 'ro' }, icon('lock'), 'Solo lectura'))),
+      el('span', { class: 'dev-mode', 'data-mode': c.untouched ? 'keep' : '' }, mode, icon('chevron')));
+    const li = el('li', { class: 'device', 'data-open': String(open), 'data-id': d.id, style: `--i:${i}` }, row);
+    if (open) li.append(deviceDetail(d, c));
+    return li;
+  }));
+  list.scrollTop = top;
+}
+function deviceDetail(d, c) {
+  const box = el('div', { class: 'dev-detail' });
+  if (!d.writable) {
+    box.append(el('p', { class: 'ro-note' }, 'Fly Hub lo detecta, pero esta familia todavía no está validada para escritura. Por seguridad no le envía cambios.'));
+    return box;
+  }
+  const li = c.untouched && legacyNative.find((i) => i.deviceId === d.id);
+  if (li) {
+    const n = nativeName(li.native.mode);
+    box.append(el('p', { class: 'ro-note' }, `En Fly Hub 3 usaba el efecto ${n} del fabricante. Fly Hub 4 todavía no le ha enviado nada.`));
+    box.append(el('button', { class: 'primary small-primary', onclick: () => { legacyNative = legacyNative.filter((x) => x !== li); change(() => applyLegacy([li])); } }, `Usar ${n} como en Fly Hub 3`));
+    return box;
+  }
+  if (c.untouched) {
+    box.append(el('p', { class: 'ro-note' }, c.note || 'Fly Hub no le envía cambios: queda con el estilo que ya tenía.'));
+    box.append(el('button', { class: 'ghost small', onclick: () => change(() => { delete c.untouched; delete c.note; c.follow = true; }) }, 'Controlar con Fly Hub'));
+    return box;
+  }
+  const sw = el('button', { class: 'switch', role: 'switch', 'aria-checked': String(c.follow), 'aria-label': 'Seguir a Todo el PC',
+    onclick: () => change(() => { if (c.follow) Object.assign(c, pick(settings.global)); c.follow = !c.follow; if (c.follow) c.zoneMode = false; }) });
+  box.append(el('div', { class: 'follow' }, sw, c.follow ? 'Sigue el estilo de Todo el PC' : 'Tiene su propio estilo'));
+  const mates = twinsOf(d);
+  if (mates.length > 1) {
+    const on = linked(d);
+    const others = mates.filter((m) => m.id !== d.id).map((m) => m.name).join(', ');
+    box.append(el('div', { class: 'follow' },
+      el('button', { class: 'switch', role: 'switch', 'aria-checked': String(on), 'aria-label': 'Vincular componentes iguales', onclick: () => setLinked(d, !on) }),
+      on ? `Vinculada con ${others}: los cambios se aplican a ${mates.length === 2 ? 'las dos' : 'todas'}` : `Vincular con ${others}`));
+  }
+  if (c.follow) { box.append(...rainNote(d)); return box; }
+
+  // Placas por USB: sus efectos oficiales ya están en «Por zonas», cada zona con el suyo.
+  const natives = d.hardwareZones ? [] : d.nativeModes || [];
+  const nat = nativeOn(d, c);
+  if (d.zoneStudio || natives.length) {
+    box.append(el('div', { class: 'segmented mode-switch', role: 'radiogroup', 'aria-label': 'Modo' },
+      el('button', { class: 'seg', role: 'radio', 'aria-checked': String(!c.zoneMode && !nat), onclick: () => change(() => { c.zoneMode = false; c.nativeMode = false; }) }, 'Efectos Fly Hub'),
+      d.zoneStudio ? el('button', { class: 'seg', role: 'radio', 'aria-checked': String(!!c.zoneMode && !nat), onclick: () => change(() => { c.zoneMode = true; c.nativeMode = false; for (const z of d.zones) zoneLook(c, z); }) }, icon('zones'), 'Por zonas') : null,
+      natives.length ? el('button', { class: 'seg', role: 'radio', 'aria-checked': String(nat), onclick: () => change(() => {
+        c.zoneMode = false; c.nativeMode = true;
+        if (!c.native || !natives.some((m) => m.name === c.native.mode)) c.native = { mode: natives[0].name, colors: [c.color || '#FFFFFF'], direction: 1 };
+      }) }, 'Del fabricante') : null));
+  }
+  if (nat) box.append(nativeEditor(d, c));
+  else if (zonesOn(d, c)) box.append(zoneStudio(d, c));
+  else box.append(lookEditor(c, (patch, grouped) => { snapshot(); Object.assign(c, patch); commit({ light: grouped }); if (!grouped) $('#undo-btn').disabled = false; }, { compact: true }));
+  if (!nat && !d.animatable && (c.effect === 'wave')) box.append(el('p', { class: 'ro-note warn' }, 'Este componente guarda en su memoria con cada cambio, así que Ola queda como color fijo para no desgastarla.'));
+  if (!nat) box.append(...rainNote(d));
+  return box;
+}
+// Editor de efectos propios: se escribe en el componente solo al soltar o elegir, nunca
+// mientras se arrastra (algunos, como la RAM Corsair, guardan en su memoria con cada cambio).
+function nativeEditor(d, c) {
+  const n = c.native;
+  const m = d.nativeModes.find((x) => x.name === n.mode);
+  const set = (fn) => change(fn);
+  const wrap = el('div', { class: 'controls compact native' });
+  wrap.append(el('div', { class: 'field' }, el('span', { class: 'label' }, 'Efecto'),
+    el('div', { class: 'segmented dense', role: 'radiogroup', 'aria-label': 'Efecto propio' },
+      d.nativeModes.map((x) => el('button', { class: 'seg', role: 'radio', 'aria-checked': String(x.name === n.mode), onclick: () => set(() => { n.mode = x.name; }) }, nativeName(x.name))))));
+  if (m.colors > 0) {
+    while (n.colors.length < m.colors) n.colors.push(n.colors[n.colors.length - 1] || '#FFFFFF');
+    const slots = n.colors.slice(0, m.colors);
+    wrap.append(el('div', { class: 'field' }, el('span', { class: 'label' }, m.colors > 1 ? 'Colores' : 'Color'),
+      el('div', { class: 'color-slots' }, slots.map((col, k) => {
+        const input = el('input', { type: 'color', value: col.toLowerCase(), 'aria-label': `Color ${k + 1}` });
+        input.addEventListener('change', () => set(() => { n.colors[k] = input.value.toUpperCase(); }));
+        return el('label', { class: 'slot', style: `--c:${col}` }, input, el('span', {}, col));
+      })),
+      el('div', { class: 'swatches mini' }, allSwatches().map((col) => el('button', { class: 'sw', style: `--c:${col}`, 'aria-label': `Usar ${col} en el primer color`, title: 'Primer color', onclick: () => set(() => { n.colors[0] = col; }) })))));
+  }
+  const sliders = el('div', { class: 'field two' });
+  const commitSlider = (name, key, value) => {
+    const out = el('output', {}, value + ' %');
+    const r = el('input', { type: 'range', min: 0, max: 100, value, 'aria-label': name, style: `--p:${value}%` });
+    r.addEventListener('input', () => { r.style.setProperty('--p', r.value + '%'); out.textContent = r.value + ' %'; });
+    r.addEventListener('change', () => set(() => { c[key] = +r.value; }));
+    return el('label', { class: 'slider' }, el('span', { class: 'label' }, name, out), r);
+  };
+  if (m.brightness) sliders.append(commitSlider('Brillo', 'brightness', c.brightness ?? 100));
+  if (m.speed) sliders.append(commitSlider('Velocidad', 'speed', c.speed ?? 50));
+  if (sliders.children.length) wrap.append(sliders);
+  if (m.direction) {
+    wrap.append(el('div', { class: 'field' }, el('span', { class: 'label' }, 'Dirección'),
+      el('div', { class: 'segmented', role: 'radiogroup', 'aria-label': 'Dirección' },
+        DIRECTIONS.map(([label, v]) => el('button', { class: 'seg', role: 'radio', 'aria-checked': String((n.direction ?? 1) === v), onclick: () => set(() => { n.direction = v; }) }, label)))));
+  }
+  wrap.append(el('p', { class: 'hint' }, d.animatable
+    ? 'Animación oficial del fabricante: corre en el propio componente, igual en todas sus zonas, y Fly Hub no necesita quedar abierto.'
+    : 'Corre en el propio componente y queda guardado en su memoria. Fly Hub solo le escribe cuando cambias algo aquí.'));
+  return wrap;
+}
+// Lluvia en lo que no se puede animar (RAM Corsair RS): usa la suya de fábrica.
+function rainNote(d) {
+  if (d.animatable || effectiveLook(d).effect !== 'rain') return [];
+  return [el('p', { class: 'ro-note' }, (d.nativeModes || []).some((m) => m.name === 'Rain')
+    ? 'Usa su propia Lluvia de fábrica con tus colores: la corre el componente y queda guardada en su memoria.'
+    : 'Este componente guarda en su memoria con cada cambio, así que Lluvia queda como color fijo para no desgastarla.')];
+}
+function zoneStudio(d, c) {
+  const current = d.zones.includes(selected.zone) && selected.id === d.id ? selected.zone : d.zones[0];
+  const look = zoneLook(c, current);
+  const chips = el('div', { class: 'zone-chips', role: 'radiogroup', 'aria-label': 'Zonas' }, d.zones.map((z) => {
+    const l = zoneLook(c, z);
+    const f = zoneFxList(d).find((e) => e.id === l.effect) || zfx(l.effect);
+    return el('button', { class: 'zone-chip', role: 'radio', 'aria-checked': String(z === current), onclick: () => { selected = { id: d.id, zone: z }; renderDevices(); paintPreview(performance.now() / 1000, true); } },
+      el('i', { style: `--c:${l.effect === 'off' ? '#10252d' : f.color ? l.color : 'linear-gradient(135deg,#f55,#fd5,#5ef,#c6f)'}` }),
+      el('span', {}, el('strong', {}, zoneLabel(z)), el('small', {}, f.name)));
+  }));
+  const hw = !!d.hardwareZones;
+  const editor = lookEditor(look, (patch, grouped) => {
+    snapshot(); Object.assign(look, patch);
+    // La placa guarda cada cambio en su memoria: mientras arrastras solo cambia la vista previa.
+    if (hw && grouped === true) return;
+    commit({ light: !!grouped }); if (!grouped) $('#undo-btn').disabled = false;
+  }, { effects: zoneFxList(d), compact: true });
+  const toAll = el('button', { class: 'ghost small', onclick: () => change(() => { for (const z of d.zones) Object.assign(zoneLook(c, z), zpick(look)); }) }, icon('zones'), 'Usar en todas las zonas');
+  const animated = d.zones.some((z) => { const e = zoneLook(c, z).effect; return e !== 'solid' && e !== 'off'; });
+  return el('div', { class: 'zone-studio' }, chips,
+    el('div', { class: 'zone-editor' }, el('div', { class: 'zone-title' }, el('strong', {}, zoneLabel(current)), toAll), editor),
+    hw ? el('p', { class: 'hint' }, 'Efectos oficiales de ASRock, como en Fly Hub 3: los corre la propia placa, cada zona con el suyo, y Fly Hub no necesita quedar abierto.')
+      : animated ? el('p', { class: 'hint', 'data-tone': 'warn' }, 'Las zonas animadas mantienen Fly Hub en los iconos ocultos (16 cuadros por segundo, bajo consumo).') : null);
+}
+
+// ---------- Ajustes ----------
+function openSettings() {
+  renderSettings();
+  ['#settings', '#drawer-scrim'].forEach((q) => $(q).classList.remove('closing'));
+  $('#settings').hidden = false; $('#drawer-scrim').hidden = false;
+  requestAnimationFrame(() => $('#close-settings').focus());
+}
+// Cierra un panel con su animación de salida (corta) y luego lo oculta.
+function closeAnimated(...els) {
+  els.forEach((n) => {
+    if (n.hidden || n.classList.contains('closing')) return;
+    n.classList.add('closing');
+    // Si se vuelve a abrir antes de terminar, 'closing' ya no está y no se oculta.
+    const done = () => { if (!n.classList.contains('closing')) return; n.hidden = true; n.classList.remove('closing'); };
+    const onEnd = (e) => { if (e.target === n) { n.removeEventListener('animationend', onEnd); done(); } };
+    n.addEventListener('animationend', onEnd);
+    setTimeout(() => { n.removeEventListener('animationend', onEnd); done(); }, 260);
+  });
+}
+function closeSettings() { closeAnimated($('#settings'), $('#drawer-scrim')); $('#open-settings').focus(); }
+async function renderSettings() {
+  const app = settings.app;
+  $('#set-show').setAttribute('aria-checked', String(app.showOnStartup));
+  $('#set-tray').setAttribute('aria-checked', String(app.trayMode));
+  $('#set-start').setAttribute('aria-checked', String(await api.startWithWindows().catch(() => false)));
+  const favs = settings.favorites || [];
+  $('#fav-list').replaceChildren(...favs.map((f) => el('span', { class: 'fav' }, el('i', { style: `--c:${f}` }), f,
+    el('button', { 'aria-label': `Quitar ${f}`, title: 'Quitar', onclick: () => { settings.favorites = favs.filter((x) => x !== f); saveSettings(); renderSettings(); renderAll(); } }, icon('trash')))),
+    favs.length ? null : el('p', { class: 'set-lead' }, 'Aún no tienes favoritos. Usa el botón + junto a los colores para guardar uno.'));
+  const env = await api.environment().catch(() => ({}));
+  const rows = [
+    ['Versión', `Fly Hub ${env.version || '—'}`],
+    ['Permisos de administrador', env.elevated ? 'Sí' : 'No: la RAM puede no aparecer'],
+    ['PawnIO (acceso a RAM y placa)', env.pawnio ? 'Instalado' : 'Falta: instálalo desde pawnio.eu'],
+    ['Motor', $('#engine-status').textContent],
+    ...devices.map((d) => [d.name, !d.writable ? 'Solo lectura' : [d.zoneStudio ? 'Por zonas' : null, d.animatable ? 'Animable' : 'Sin animaciones (guarda en su memoria)'].filter(Boolean).join(' · ')]),
+  ];
+  $('#diag').replaceChildren(...rows.flatMap(([k, v]) => [el('dt', {}, k), el('dd', {}, v)]));
+}
+function wireSettings() {
+  $('#open-settings').addEventListener('click', openSettings);
+  $('#close-settings').addEventListener('click', closeSettings);
+  $('#drawer-scrim').addEventListener('click', closeSettings);
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#settings').hidden) closeSettings(); });
+  $('#set-start').addEventListener('click', async (e) => {
+    // Guardar el botón antes de esperar: después de `await`, currentTarget ya es null.
+    const btn = e.currentTarget;
+    const on = btn.getAttribute('aria-checked') !== 'true';
+    try { await api.setStartWithWindows(on); btn.setAttribute('aria-checked', String(on)); }
+    catch (err) { toast(errText(err)); }
+  });
+  $('#set-show').addEventListener('click', (e) => { settings.app.showOnStartup = !settings.app.showOnStartup; e.currentTarget.setAttribute('aria-checked', String(settings.app.showOnStartup)); saveSettings(); });
+  $('#set-tray').addEventListener('click', (e) => {
+    settings.app.trayMode = !settings.app.trayMode;
+    e.currentTarget.setAttribute('aria-checked', String(settings.app.trayMode));
+    api.setTrayMode(settings.app.trayMode);
+    updateCloseLabel();
+    saveSettings();
+  });
+  $('#reimport').addEventListener('click', reimportLegacy);
+  $('#rescan').addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    // Si la búsqueda falla se conserva la lista que ya había.
+    try { devices = await api.scan(() => {}); renderAll(); toast(`${devices.length} componentes encontrados.`); }
+    catch (err) { toast(errText(err)); }
+    finally { btn.disabled = false; renderSettings(); }
+  });
+}
+function updateCloseLabel() {
+  const b = $('#win-close');
+  const label = settings.app.trayMode ? 'Cerrar a los iconos ocultos' : 'Cerrar Fly Hub';
+  b.setAttribute('aria-label', label); b.title = label;
+}
+
+// Aplica lo importado de Fly Hub 3 sobre la configuración actual.
+function applyLegacy(items) {
+  for (const i of items) {
+    if (!i.supported) continue;
+    const c = (settings.devices[i.deviceId] = { follow: false, effect: i.effect, color: i.color, brightness: i.brightness, speed: i.speed });
+    if (i.zones && i.zones.length) {
+      c.zoneMode = true; c.effect = 'static';
+      c.zones = Object.fromEntries(i.zones.map((z) => [z.name, zpick(z)]));
+    }
+    if (i.native) {
+      c.nativeMode = true; c.effect = 'static';
+      c.native = { mode: i.native.mode, colors: [...i.native.colors], direction: i.native.direction ?? 1 };
+    }
+  }
+}
+async function reimportLegacy() {
+  const items = await api.legacyImport().catch(() => []);
+  const ok = items.filter((i) => i.supported);
+  if (!ok.length) { toast('No se encontró configuración de Fly Hub 3 que se pueda traer.'); return; }
+  change(() => applyLegacy(ok));
+  closeSettings();
+  toast(`Importado desde Fly Hub 3: ${ok.length} componente(s).`, 'Deshacer', undo);
+}
+
+// ---------- Avisos ----------
+let toastTimer = 0;
+function toast(text, action, onAction) {
+  const t = $('#toast');
+  t.replaceChildren(el('span', {}, text));
+  if (action) t.append(el('button', { onclick: () => { t.hidden = true; onAction(); } }, action));
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.hidden = true; }, action ? 8000 : 5000);
+}
+
+function renderAll() { renderGlobal(); renderScenes(); renderDevices(); renderPreview(); }
+
+// ---------- Asistente de primer uso ----------
+function wizStep(step) {
+  const order = ['scan', 'style', 'done'];
+  const shown = step === 'import' ? 'style' : step;
+  for (const li of document.querySelectorAll('.steps li')) {
+    const i = order.indexOf(li.dataset.step), cur = order.indexOf(shown);
+    li.dataset.state = i < cur ? 'done' : i === cur ? 'current' : '';
+  }
+  for (const p of document.querySelectorAll('.wiz-page')) p.hidden = p.dataset.page !== step;
+}
+const scanRow = (d, state, cls) => el('li', {},
+  el('span', { class: 'dev-icon' }, icon(KIND[d.kind].icon)),
+  el('span', { style: 'min-width:0' }, el('span', { class: 'dev-name' }, d.name), el('span', { class: 'dev-meta' }, KIND[d.kind].label)),
+  el('span', { class: 'state ' + cls }, icon(cls === 'ro' ? 'lock' : 'check'), state));
+
+async function runWizard() {
+  $('#wizard').hidden = false;
+  wizStep('scan');
+  const list = $('#scan-list');
+  list.replaceChildren();
+  $('#scan-error').hidden = true;
+  $('#scan-actions').hidden = true;
+  $('#scan-retry').onclick = runWizard;
+  try {
+    devices = await api.scan((d) => list.append(scanRow(d, d.writable ? 'Listo' : 'Solo lectura', d.writable ? '' : 'ro')));
+  } catch (e) {
+    devices = [];
+    return wizardProblem(errText(e));
+  }
+  if (!devices.length) {
+    const env = await api.environment().catch(() => ({ elevated: true, pawnio: true }));
+    return wizardProblem(!env.elevated
+      ? 'No se encontró ningún componente. Fly Hub necesita permisos de administrador para ver la memoria RAM: ciérralo y ábrelo desde su acceso directo.'
+      : 'No se encontró ningún componente con luces compatible. Revisa que el PC tenga RGB y que PawnIO esté instalado (pawnio.eu), y vuelve a buscar.');
+  }
+  const legacy = await api.legacyImport().catch(() => []);
+  setTimeout(() => (legacy.length ? wizardImport(legacy) : wizardStyle()), 700);
+}
+function wizardProblem(text) {
+  $('#scan-error').textContent = text;
+  $('#scan-error').hidden = false;
+  $('#scan-actions').hidden = false;
+}
+const lookText = (i) => {
+  if (!i.supported) return 'Se queda como está';
+  if (i.zones && i.zones.length) return `Por zonas · ${i.zones.length} zonas`;
+  if (i.native) return `Efecto del fabricante · ${nativeName(i.native.mode)}`;
+  const fxName = fx(i.effect).name;
+  return i.effect === 'off' ? 'Apagado' : i.effect === 'cycle' ? fxName : `${fxName} ${i.color}`;
+};
+function wizardImport(legacy) {
+  wizStep('import');
+  $('#import-list').replaceChildren(...legacy.map((i) => {
+    const d = devices.find((x) => x.id === i.deviceId);
+    const row = scanRow(d || { kind: 'other', name: i.name }, lookText(i), i.supported ? '' : 'keep');
+    if (i.supported && !(i.zones && i.zones.length) && i.effect !== 'cycle' && i.effect !== 'off') row.querySelector('.state').prepend(el('i', { class: 'swatch-dot', style: `--c:${i.color}` }));
+    return row;
+  }));
+  $('#import-skip').onclick = () => wizardStyle();
+  $('#import-apply').onclick = async () => {
+    settings.global = { ...THEMES[0].look };
+    // Lo que no venga de Fly Hub 3 queda como está: solo se cambia lo importado.
+    for (const d of devices.filter((x) => x.writable)) settings.devices[d.id] = { follow: false, untouched: true, ...settings.global };
+    for (const i of legacy.filter((x) => !x.supported)) settings.devices[i.deviceId] = { follow: false, untouched: true, note: i.note, ...settings.global };
+    applyLegacy(legacy);
+    await finishWizard();
+  };
+  $('#wiz-finish').onclick = () => { $('#wizard').hidden = true; showMain({ intro: true }); };
+}
+async function finishWizard() {
+  settings.firstRunDone = true;
+  const prev = await api.legacyAppSettings().catch(() => null);
+  if (prev) settings.app = { ...settings.app, ...Object.fromEntries(Object.entries(prev).filter(([, v]) => v != null)) };
+  try { await api.apply(buildPlan()); } catch (e) { toast(errText(e)); return; }
+  api.setTrayMode(settings.app.trayMode);
+  await api.saveSettings(settings).catch(() => {});
+  wizStep('done');
+}
+function wizardStyle() {
+  wizStep('style');
+  let chosen = THEMES[0];
+  const themes = $('#themes');
+  const draw = () => themes.replaceChildren(...THEMES.map((t) => el('button', {
+    class: 'theme', role: 'radio', 'aria-checked': String(chosen.id === t.id),
+    onclick: () => { chosen = t; settings.global = { ...t.look }; draw(); api.apply(buildPlan()).catch(() => {}); },
+  }, el('span', { class: 'theme-bar', style: `--g:${t.g}` }), el('strong', {}, t.name), el('span', {}, t.desc))));
+  draw();
+  $('#apply-theme').onclick = async () => { settings.global = { ...chosen.look }; await finishWizard(); };
+  $('#wiz-finish').onclick = () => { $('#wizard').hidden = true; showMain({ intro: true }); };
+}
+async function scan(onDevice) {
+  try { return await api.scan(onDevice); }
+  catch (e) { toast(errText(e)); return []; }
+}
+
+// La animación de entrada solo se ve al terminar la primera configuración;
+// las siguientes veces Fly Hub abre directo con lo último que dejaste.
+function showMain({ intro = false } = {}) {
+  const app = $('#app');
+  app.hidden = false;
+  renderAll();
+  if (intro && !reduceMotion) {
+    app.classList.remove('intro'); void app.offsetWidth; app.classList.add('intro');
+    // Se quita al terminar: si quedara puesta, cada vez que la lista se redibuja
+    // las filas repetirían su entrada y parpadearían.
+    setTimeout(() => app.classList.remove('intro'), 2500);
+  }
+  showEnvironment();
+  offerZoneImport();
+  setTimeout(checkUpdates, 1500);
+}
+async function showEnvironment() {
+  const note = $('#foot-note');
+  const env = await api.environment().catch(() => null);
+  if (!env) return;
+  const problems = [];
+  if (!env.elevated) problems.push('Fly Hub no tiene permisos de administrador, así que la memoria RAM puede no aparecer. Ábrelo desde su acceso directo.');
+  if (!env.pawnio) problems.push('Falta PawnIO, el controlador que permite ver la RAM y algunas placas. Instálalo desde pawnio.eu y vuelve a abrir Fly Hub.');
+  note.textContent = problems.length ? problems.join(' ') : `Fly Hub ${env.version}`;
+  note.dataset.tone = problems.length ? 'warn' : '';
+}
+// Quien importó antes de que existieran las zonas: ofrece traer ahora los efectos por zona.
+async function offerZoneImport() {
+  await offerNativeImport();
+  if (settings.zoneImportOffered) return;
+  const waiting = devices.filter((d) => d.zoneStudio && devCfg(d.id).untouched);
+  if (!waiting.length) return;
+  const items = (await api.legacyImport().catch(() => [])).filter((i) => i.supported && i.zones && i.zones.length && waiting.some((d) => d.id === i.deviceId));
+  settings.zoneImportOffered = true;
+  saveSettings();
+  if (!items.length) return;
+  toast(`Fly Hub ya puede traer los efectos por zona de ${items[0].name} desde Fly Hub 3.`, 'Importar', () => {
+    change(() => applyLegacy(items));
+    selectPart(items[0].deviceId, null);
+  });
+}
+// Quien importó antes de los efectos propios (4.1.1): ofrece traer el de la RAM Corsair ("Rain").
+// Efectos del fabricante que tenía Fly Hub 3 en componentes que Fly Hub 4 aún no controla.
+let legacyNative = [];
+async function offerNativeImport() {
+  const waiting = devices.filter((d) => (d.nativeModes || []).length && devCfg(d.id).untouched);
+  if (!waiting.length) return;
+  const items = (await api.legacyImport().catch(() => [])).filter((i) => i.supported && i.native && waiting.some((d) => d.id === i.deviceId));
+  legacyNative = items;
+  if (!items.length) return;
+  renderDevices();
+  if (settings.nativeImportOffered) return;
+  settings.nativeImportOffered = true;
+  saveSettings();
+  toast(`Fly Hub ya puede usar el efecto ${nativeName(items[0].native.mode)} de ${items[0].name}, como en Fly Hub 3.`, 'Importar', () => {
+    change(() => applyLegacy(items));
+    selectPart(items[0].deviceId, null);
+  });
+}
+// ---------- Actualizaciones ----------
+// El botón de la barra abre una ventana con la versión nueva y sus notas. Al actualizar se ve
+// la descarga real, luego la instalación (Fly Hub se cierra y vuelve a abrirse solo).
+let pendingUpdate = null;
+async function checkUpdates() {
+  try {
+    const u = await api.checkUpdate();
+    if (!u) return;
+    pendingUpdate = u;
+    const pill = $('#update-pill');
+    pill.hidden = false;
+    pill.title = `Fly Hub ${u.version} está disponible`;
+    pill.onclick = openUpdate;
+  } catch { /* sin conexión: se intenta de nuevo en la próxima apertura */ }
+}
+const mb = (b) => (b / 1048576).toLocaleString('es-CL', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+const UPD_TITLES = { ready: (v) => `Fly Hub ${v} está lista`, download: (v) => `Descargando Fly Hub ${v}`, install: (v) => `Instalando Fly Hub ${v}`, error: () => 'No se pudo actualizar' };
+function updStage(stage, status = '') {
+  const card = $('#update-card');
+  if (card.dataset.stage !== stage && pendingUpdate) $('#upd-title').textContent = UPD_TITLES[stage](pendingUpdate.version);
+  card.dataset.stage = stage;
+  $('#upd-status').textContent = status;
+}
+async function openUpdate() {
+  const u = pendingUpdate;
+  if (!u) return;
+  const env = await api.environment().catch(() => null);
+  const v = $('#upd-versions');
+  v.replaceChildren(...(env && env.version ? ['Tienes la ', el('span', {}, env.version), ' · nueva: ', el('b', {}, u.version)] : ['Versión nueva: ', el('b', {}, u.version)]));
+  $('#upd-notes').textContent = (u.notes || '').trim() || 'Mejoras y correcciones.';
+  $('#upd-notes').hidden = !(u.notes || '').trim();
+  $('#update-card').dataset.stage = '';
+  updStage('ready');
+  $('#upd-go').textContent = 'Actualizar ahora';
+  ['#update-card', '#update-scrim'].forEach((q) => $(q).classList.remove('closing'));
+  $('#update-card').hidden = false; $('#update-scrim').hidden = false;
+  requestAnimationFrame(() => $('#upd-go').focus());
+}
+function closeUpdate() {
+  if (['download', 'install'].includes($('#update-card').dataset.stage)) return;
+  closeAnimated($('#update-card'), $('#update-scrim'));
+  $('#update-pill').focus();
+}
+async function runUpdate() {
+  const fill = $('#upd-fill');
+  fill.style.transform = 'scaleX(0)';
+  updStage('download', 'Preparando la descarga…');
+  try {
+    await api.installUpdate();
+    // En Windows el instalador cierra Fly Hub antes de llegar aquí; si no, queda el aviso.
+    updStage('install', 'Instalando… Fly Hub se cerrará y volverá a abrirse solo.');
+  } catch (e) {
+    updStage('error', errText(e));
+    $('#upd-go').textContent = 'Reintentar';
+  }
+}
+// Con una ventana abierta (Ajustes o Actualización), Tab recorre solo sus controles.
+function trapFocus(e) {
+  if (e.key !== 'Tab') return;
+  const box = ['#update-card', '#settings'].map((q) => $(q)).find((n) => !n.hidden && !n.classList.contains('closing'));
+  if (!box) return;
+  const items = [...box.querySelectorAll('button,[href],input,select,textarea,[tabindex]:not([tabindex="-1"])')]
+    .filter((n) => !n.disabled && n.offsetParent !== null);
+  if (!items.length) return;
+  const first = items[0], last = items[items.length - 1];
+  if (!box.contains(document.activeElement)) { e.preventDefault(); first.focus(); }
+  else if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+  else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+}
+function wireUpdates() {
+  document.addEventListener('keydown', trapFocus);
+  $('#upd-go').addEventListener('click', runUpdate);
+  $('#upd-later').addEventListener('click', closeUpdate);
+  $('#upd-close').addEventListener('click', closeUpdate);
+  $('#update-scrim').addEventListener('click', closeUpdate);
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#update-card').hidden) closeUpdate(); });
+  api.onUpdateProgress((p) => {
+    if (p.stage === 'download') {
+      const pct = p.total ? Math.min(100, Math.round((p.downloaded / p.total) * 100)) : null;
+      $('#upd-fill').style.transform = `scaleX(${(pct ?? 50) / 100})`;
+      updStage('download', p.total ? `Descargando… ${mb(p.downloaded)} de ${mb(p.total)} MB · ${pct} %` : `Descargando… ${mb(p.downloaded)} MB`);
+    } else if (p.stage === 'install') {
+      updStage('install', 'Instalando… Fly Hub se cerrará y volverá a abrirse solo.');
+    }
+  });
+}
+
+// ---------- Inicio ----------
+function wire() {
+  $('#undo-btn').addEventListener('click', undo);
+  $('#power-btn').addEventListener('click', () => { snapshot(); settings.power = !settings.power; commit({ clearScene: false }); });
+  $('#save-scene').addEventListener('click', saveScene);
+  $('#win-min').addEventListener('click', () => { setShown(false); api.minimize(); });
+  $('#win-close').addEventListener('click', () => { setShown(false); api.hide(); });
+  document.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !(e.target instanceof HTMLInputElement && e.target.type === 'text')) { e.preventDefault(); undo(); }
+  });
+  api.onEngine(({ state, text }) => {
+    $('#engine-status').textContent = text;
+    $('#loader-text').textContent = text;
+    $('.title-chip').dataset.state = state;
+  });
+  wireSettings();
+  wireUpdates();
+  api.onVisible(setShown);
+  api.isVisible().then(setShown, () => setShown(true));
+  window.addEventListener('focus', () => setShown(true));
+}
+
+// Ajustes guardados por versiones anteriores de Fly Hub 4.
+async function migrate() {
+  settings.favorites ||= [];
+  if (!settings.app) {
+    settings.app = defaultApp();
+    const prev = await api.legacyAppSettings().catch(() => null);
+    if (prev) for (const [k, v] of Object.entries(prev)) if (v != null && k in settings.app) settings.app[k] = v;
+  }
+  settings.version = 2;
+}
+
+// Arranque con Windows: aplica el último estilo sin mostrar la ventana. Fly Hub se cierra
+// salvo que haya animaciones o que el usuario quiera ver la ventana.
+async function bootApply() {
+  if (!settings.firstRunDone) return api.bootFinish(false);
+  try { devices = await api.scan(() => {}); } catch { return api.bootFinish(false); }
+  const plan = buildPlan();
+  if (plan.items.length) await api.apply(plan).catch(() => {});
+  const show = settings.app.showOnStartup;
+  if (plan.needsBackground || show) showMain();
+  if (show) api.show();
+  return api.bootFinish(plan.needsBackground || show);
+}
+
+(async function start() {
+  wire();
+  if (api.demo) $('#demo-badge').hidden = false;
+  settings = (await api.loadSettings().catch(() => null)) || freshSettings();
+  await migrate();
+  api.setTrayMode(settings.app.trayMode);
+  updateCloseLabel();
+  if (await api.bootMode().catch(() => false)) return bootApply();
+  if (!settings.firstRunDone) return runWizard();
+  // Mientras el motor abre y lee los componentes: pantalla de carga; después,
+  // la ventana entra con su animación.
+  const loader = $('#loader');
+  loader.hidden = false;
+  const t0 = performance.now();
+  devices = await scan(() => {});
+  const wait = 700 - (performance.now() - t0);
+  if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+  if (!reduceMotion) { loader.classList.add('leaving'); await new Promise((r) => setTimeout(r, 300)); }
+  loader.hidden = true;
+  showMain({ intro: true });
+  resumeAnimations();
+})();

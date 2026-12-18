@@ -1,0 +1,33 @@
+name: Sugerencia o nuevo hardware
+description: Propón una mejora o solicita compatibilidad con otro componente.
+title: "[Mejora]: "
+labels: [enhancement]
+body:
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Tipo de solicitud
+      options:
+        - Nuevo componente RGB
+        - Mejora de interfaz
+        - Nuevo efecto o función
+        - Otro
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Qué te gustaría conseguir
+      description: Describe el resultado esperado y por qué sería útil.
+    validations:
+      required: true
+  - type: input
+    id: hardware
+    attributes:
+      label: Fabricante y modelo, si corresponde
+      placeholder: ASUS, MSI, Corsair, modelo exacto y tipo de conexión
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Información de compatibilidad
+      description: Indica si OpenRGB detecta el componente y qué funciones expone. No adjuntes datos personales.

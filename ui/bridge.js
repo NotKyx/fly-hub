@@ -1,0 +1,114 @@
+// Puente único entre la interfaz y el núcleo en Rust.
+// Dentro de Tauri usa invoke(); abierto en un navegador usa datos de demostración
+// y nunca toca hardware.
+(function () {
+  const tauri = window.__TAURI__;
+  const isTauri = !!(tauri && tauri.core);
+
+  const invoke = (cmd, args) => tauri.core.invoke(cmd, args);
+  const listen = (evt, cb) => tauri.event.listen(evt, (e) => cb(e.payload));
+
+  const real = {
+    demo: false,
+    scan: async (onDevice) => {
+      const un = await listen('device-found', onDevice);
+      try { return await invoke('scan_devices'); } finally { un(); }
+    },
+    loadSettings: () => invoke('load_settings'),
+    saveSettings: (settings) => invoke('save_settings', { settings }),
+    apply: (plan) => invoke('apply_plan', { plan }),
+    onEngine: (cb) => listen('engine-status', cb),
+    checkUpdate: () => invoke('check_update'),
+    installUpdate: () => invoke('install_update'),
+    onUpdateProgress: (cb) => listen('update-progress', cb),
+    legacyImport: () => invoke('legacy_import'),
+    environment: () => invoke('environment_info'),
+    bootMode: () => invoke('boot_mode'),
+    bootFinish: (keepRunning) => invoke('boot_finish', { keepRunning }),
+    minimize: () => invoke('window_minimize'),
+    hide: () => invoke('window_hide'),
+    show: () => invoke('window_show'),
+    isVisible: () => invoke('window_visible'),
+    onVisible: (cb) => listen('window-visible', cb),
+    setTrayMode: (enabled) => invoke('set_tray_mode', { enabled }),
+    startWithWindows: () => invoke('start_with_windows'),
+    setStartWithWindows: (enabled) => invoke('set_start_with_windows', { enabled }),
+    legacyAppSettings: () => invoke('legacy_app_settings'),
+  };
+
+  // ---------- Demostración (solo navegador) ----------
+  const demoDevices = [
+    { id: 'demo:corsair', name: 'Memoria Corsair', vendor: 'Corsair', kind: 'ram', writable: true, zones: ['Corsair DRAM'], zoneStudio: false, animatable: false, nativeModes: ['Color Shift', 'Color Pulse', 'Rainbow Wave', 'Color Wave', 'Visor', 'Rain', 'Marquee', 'Rainbow', 'Sequential'].map((name) => ({ name, colors: ['Rainbow Wave', 'Rainbow'].includes(name) ? 0 : 2, speed: true, brightness: true, direction: ['Rainbow Wave', 'Color Wave', 'Visor', 'Rain', 'Sequential'].includes(name) })) },
+    { id: 'demo:xpg1', name: 'Memoria XPG (ENE) · 1', vendor: 'XPG / ENE', kind: 'ram', writable: true, zones: ['DRAM'], zoneStudio: false, animatable: true },
+    { id: 'demo:xpg2', name: 'Memoria XPG (ENE) · 2', vendor: 'XPG / ENE', kind: 'ram', writable: true, zones: ['DRAM'], zoneStudio: false, animatable: true },
+    { id: 'demo:gpu', name: 'Tarjeta gráfica Gigabyte', vendor: 'Gigabyte', kind: 'gpu', writable: true, zones: ['GPU Zone'], zoneStudio: false, animatable: true },
+    { id: 'demo:other', name: 'Teclado RGB', vendor: 'Otra marca', kind: 'other', writable: false, zones: ['Teclas'], zoneStudio: false, animatable: false },
+    { id: 'demo:asrock', name: 'Placa base ASRock', vendor: 'ASRock', kind: 'board', writable: true,
+      zones: ['RGB LED 1 Header', 'RGB LED 2 Header', 'Addressable Header 1', 'Addressable Header 2', 'PCH', 'IO Cover', 'PCB'], zoneStudio: true, animatable: true, hardwareZones: true,
+      nativeModes: ['Breathing', 'Strobe', 'Spectrum Cycle', 'Random', 'Music', 'Wave', 'Spring', 'Stack', 'Cram', 'Scan', 'Neon', 'Water', 'Rainbow']
+        .map((name) => ({ name, colors: ['Breathing', 'Strobe'].includes(name) ? 1 : 0, speed: name !== 'Music' && name !== 'Neon', brightness: name === 'Music', direction: false })) },
+  ];
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  let demoSettings = null;
+  try { demoSettings = JSON.parse(localStorage.getItem('flyhub-demo-settings') || 'null'); } catch { /* sin almacenamiento */ }
+  let engineCb = () => {};
+  let updateCb = null;
+  let demoStart = true;
+
+  const demo = {
+    demo: true,
+    scan: async (onDevice) => {
+      engineCb({ state: 'busy', text: 'Leyendo componentes' });
+      for (const d of demoDevices) { await wait(380); onDevice(d); }
+      engineCb({ state: 'idle', text: 'Motor en reposo' });
+      return demoDevices;
+    },
+    loadSettings: async () => demoSettings,
+    saveSettings: async (s) => {
+      demoSettings = s;
+      try { localStorage.setItem('flyhub-demo-settings', JSON.stringify(s)); } catch { /* sin almacenamiento */ }
+    },
+    apply: async (plan) => {
+      engineCb({ state: 'busy', text: 'Aplicando' });
+      await wait(160);
+      engineCb({ state: 'idle', text: plan.needsBackground ? 'Animación activa' : 'Motor en reposo' });
+      return { applied: plan.items.length, failures: [] };
+    },
+    onEngine: async (cb) => { engineCb = cb; return () => {}; },
+    checkUpdate: async () => ({ version: '4.0.1', notes: 'Pantalla de actualización con progreso.\nColores puros y selector de color completo.\nLluvia en dos colores para la RAM.' }),
+    // Demo: simula la descarga de 12 MB y la instalación.
+    installUpdate: async () => {
+      const total = 12_400_000;
+      for (let d = 0; d <= total; d += 620_000) { updateCb && updateCb({ stage: 'download', downloaded: Math.min(d, total), total }); await wait(120); }
+      updateCb && updateCb({ stage: 'install' });
+      await wait(2500);
+    },
+    onUpdateProgress: async (cb) => { updateCb = cb; return () => {}; },
+    legacyImport: async () => [
+      { deviceId: 'demo:xpg1', name: 'Memoria XPG', supported: true, effect: 'static', color: '#FF0000', brightness: 100, speed: 50, note: '' },
+      { deviceId: 'demo:gpu', name: 'Tarjeta gráfica Gigabyte', supported: true, effect: 'static', color: '#FFFFFF', brightness: 100, speed: 50, note: '' },
+      { deviceId: 'demo:asrock', name: 'Placa base ASRock', supported: true, effect: 'static', color: '#FFFFFF', brightness: 100, speed: 50, note: '',
+        zones: [
+          { name: 'PCH', effect: 'neon', color: '#FFFFFF', brightness: 100, speed: 14 },
+          { name: 'IO Cover', effect: 'solid', color: '#FFFFFF', brightness: 100, speed: 0 },
+          { name: 'PCB', effect: 'stack', color: '#FFFFFF', brightness: 100, speed: 53 },
+          { name: 'Addressable Header 1', effect: 'solid', color: '#FFFFFF', brightness: 100, speed: 50 },
+        ] },
+      { deviceId: 'demo:corsair', name: 'Memoria Corsair', supported: true, effect: 'native', color: '#FFFFFF', brightness: 100, speed: 100, note: '', native: { mode: 'Rain', colors: ['#FFFFFF', '#FF0000'], direction: 3 } },
+    ],
+    environment: async () => ({ elevated: true, pawnio: true, version: '4.2.5' }),
+    bootMode: async () => false,
+    bootFinish: async () => {},
+    minimize: async () => {},
+    hide: async () => {},
+    show: async () => {},
+    isVisible: async () => true,
+    onVisible: async () => () => {},
+    setTrayMode: async () => {},
+    startWithWindows: async () => demoStart,
+    setStartWithWindows: async (on) => { await wait(200); demoStart = on; },
+    legacyAppSettings: async () => ({ startWithWindows: true, showOnStartup: true, trayMode: true }),
+  };
+
+  window.FlyHub = isTauri ? real : demo;
+})();

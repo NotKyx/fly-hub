@@ -1,0 +1,570 @@
+pub mod apply;
+pub mod asrock;
+pub mod devices;
+pub mod engine;
+pub mod legacy;
+pub mod openrgb;
+pub mod settings;
+pub mod zones;
+
+use std::sync::Mutex;
+
+use serde::Serialize;
+use serde_json::{json, Value};
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Emitter, Manager};
+
+use apply::{AnimTarget, Animator, Plan, PlanItem};
+use devices::Device;
+use engine::Engine;
+use openrgb::parser::{Controller, Rgb};
+use openrgb::protocol::Client;
+
+struct Entry {
+    device: Device,
+    index: u32,
+    controller: Controller,
+}
+
+#[derive(Default)]
+struct Core {
+    engine: Option<Engine>,
+    devices: Vec<Entry>,
+    animator: Option<Animator>,
+    last_plan: Option<Plan>,
+    persisted: Option<Plan>,
+    /// Último ajuste escrito en cada componente (para no repetir escrituras que gastan memoria).
+    written: std::collections::HashMap<String, PlanItem>,
+    /// Efectos por zona escritos por USB en las placas ASRock (por componente).
+    hw_zones: std::collections::HashMap<String, asrock::HwState>,
+}
+
+struct AppState(Mutex<Core>);
+
+#[derive(Clone, Serialize)]
+struct EngineStatus {
+    state: &'static str,
+    text: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Failure {
+    device_id: String,
+    message: String,
+}
+
+#[derive(Serialize)]
+struct ApplyResult {
+    applied: usize,
+    failures: Vec<Failure>,
+}
+
+fn status(app: &AppHandle, state: &'static str, text: &str) {
+    let _ = app.emit("engine-status", EngineStatus { state, text: text.into() });
+}
+
+fn engine(core: &mut Core) -> &mut Engine {
+    core.engine.get_or_insert_with(Engine::new)
+}
+
+/// Lee todos los controladores y reconstruye la lista. Se llama al escanear y cada vez
+/// que el motor se vuelve a abrir, porque OpenRGB puede cambiar el orden.
+fn refresh(core: &mut Core, addr: std::net::SocketAddr) -> Result<Vec<Device>, String> {
+    let mut cl = Client::connect(addr).map_err(|e| e.to_string())?;
+    let count = cl.controller_count().map_err(|e| e.to_string())?;
+    let mut controllers = Vec::new();
+    for i in 0..count {
+        controllers.push(cl.controller(i).map_err(|e| e.to_string())?);
+    }
+    #[cfg_attr(not(debug_assertions), allow(unused_mut))]
+    let mut list = devices::build(&controllers);
+    // Solo en desarrollo: FLYHUB_TEST_WRITE_ONLY="texto1,texto2" deja con escritura únicamente los
+    // componentes cuyo nombre contiene alguno de esos textos; el resto pasa a solo lectura.
+    #[cfg(debug_assertions)]
+    if let Ok(only) = std::env::var("FLYHUB_TEST_WRITE_ONLY") {
+        let keys: Vec<String> = only.split(',').map(|k| k.trim().to_lowercase()).filter(|k| !k.is_empty()).collect();
+        for (d, c) in list.iter_mut().zip(&controllers) {
+            if !keys.iter().any(|k| c.name.to_lowercase().contains(k)) {
+                d.writable = false;
+            }
+        }
+    }
+    core.devices = list.iter().cloned().zip(controllers).enumerate()
+        .map(|(i, (device, controller))| Entry { device, index: i as u32, controller })
+        .collect();
+    Ok(list)
+}
+
+#[tauri::command]
+async fn scan_devices(app: AppHandle) -> Result<Vec<Device>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let mut core = state.0.lock().map_err(|_| "Estado interno no disponible.")?;
+        status(&app, "busy", "Abriendo el motor de luces");
+        let (addr, _) = engine(&mut core).ensure().inspect_err(|_| status(&app, "idle", "Motor detenido"))?;
+        status(&app, "busy", "Leyendo componentes");
+        let list = refresh(&mut core, addr).inspect_err(|_| status(&app, "idle", "El motor no respondió"))?;
+        for d in &list {
+            let _ = app.emit("device-found", d.clone());
+        }
+        status(&app, "idle", "Motor listo");
+        Ok(list)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn run_plan(app: &AppHandle, core: &mut Core, plan: &Plan, persist: bool) -> Result<ApplyResult, String> {
+    core.animator = None; // detiene una animación anterior antes de escribir
+    let (addr, started) = engine(core).ensure()?;
+    if started || core.devices.is_empty() {
+        refresh(core, addr)?;
+    }
+    let mut cl = Client::connect(addr).map_err(|e| e.to_string())?;
+    let mut applied = 0;
+    let mut failures = Vec::new();
+    let mut anim = Vec::new();
+    for item in &plan.items {
+        let Some(e) = core.devices.iter().find(|e| e.device.id == item.device_id) else {
+            failures.push(Failure { device_id: item.device_id.clone(), message: "El componente ya no está conectado.".into() });
+            continue;
+        };
+        // La política se aplica también aquí: la interfaz no puede forzar escritura.
+        if !e.device.writable {
+            continue;
+        }
+        if !item.zones.is_empty() && zones::supports_zones(&e.controller) {
+            if e.device.hardware_zones {
+                let st = core.hw_zones.entry(item.device_id.clone()).or_default();
+                match asrock::apply_zones(&e.controller, &item.zones, st) {
+                    Ok(_) => {
+                        applied += 1;
+                        continue;
+                    }
+                    // Sin canal USB: se anima por software como antes.
+                    Err(_) => {
+                        core.hw_zones.remove(&item.device_id);
+                    }
+                }
+            }
+            match zones::apply(&mut cl, e.index, &e.controller, &item.zones) {
+                Ok(animated) => {
+                    applied += 1;
+                    if animated {
+                        anim.push(AnimTarget::Zones { index: e.index, controller: e.controller.clone(), looks: item.zones.clone() });
+                    }
+                }
+                Err(err) => failures.push(Failure { device_id: item.device_id.clone(), message: err.to_string() }),
+            }
+            continue;
+        }
+        // Los componentes que guardan en su memoria con cada cambio (RAM Corsair RS) solo se
+        // escriben cuando su ajuste cambia de verdad: no por cambios en otros componentes.
+        if zones::saves_on_every_change(&e.controller) && !started && core.written.get(&item.device_id) == Some(item) {
+            applied += 1;
+            continue;
+        }
+        // Escribir por OpenRGB reemplaza los efectos por zona: al volver se reescriben todos.
+        core.hw_zones.remove(&item.device_id);
+        // "Lluvia" en lo que no se puede animar: su propia lluvia de fábrica, si la tiene.
+        let rain_hw = (item.native.is_none() && item.effect == "rain" && !apply::can_animate(&e.controller))
+            .then(|| apply::rain_native(&e.controller, item))
+            .flatten();
+        let result = match rain_hw.as_ref().or(item.native.as_ref()) {
+            Some(n) => apply::apply_native(&mut cl, e.index, &e.controller, item, n, persist),
+            None => apply::apply_item(&mut cl, e.index, &e.controller, item, persist),
+        };
+        if result.is_ok() {
+            core.written.insert(item.device_id.clone(), item.clone());
+        }
+        match result {
+            Ok(()) => applied += 1,
+            Err(err) => failures.push(Failure { device_id: item.device_id.clone(), message: err.to_string() }),
+        }
+        // La RAM Corsair RS guarda en su memoria con cada cambio: con "Ola" queda en color fijo.
+        if item.native.is_none() && item.effect == "wave" && apply::can_animate(&e.controller) {
+            anim.push(AnimTarget::Wave {
+                index: e.index, leds: e.controller.colors.len(),
+                color: Rgb::from_hex(&item.color).unwrap_or(Rgb { r: 0x00, g: 0xE0, b: 0xC8 }),
+                brightness: item.brightness, speed: item.speed,
+            });
+        }
+        if item.native.is_none() && item.effect == "rain" && apply::can_animate(&e.controller) {
+            let c1 = Rgb::from_hex(&item.color).unwrap_or(Rgb { r: 0xFF, g: 0xFF, b: 0xFF });
+            let c2 = item.color2.as_deref().and_then(Rgb::from_hex).unwrap_or(c1);
+            anim.push(AnimTarget::Rain {
+                index: e.index, leds: e.controller.colors.len(), colors: [c1, c2],
+                brightness: item.brightness, speed: item.speed, up: item.direction.as_deref() == Some("up"),
+            });
+        }
+    }
+    if !anim.is_empty() {
+        core.animator = Some(Animator::start(addr, anim));
+        status(app, "idle", "Animación activa");
+    } else {
+        status(app, "idle", "Motor listo");
+    }
+    core.last_plan = Some(plan.clone());
+    if persist {
+        core.persisted = Some(plan.clone());
+    }
+    Ok(ApplyResult { applied, failures })
+}
+
+#[tauri::command]
+async fn apply_plan(app: AppHandle, plan: Plan) -> Result<ApplyResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let mut core = state.0.lock().map_err(|_| "Estado interno no disponible.")?;
+        status(&app, "busy", "Aplicando");
+        run_plan(&app, &mut core, &plan, false).inspect_err(|_| status(&app, "idle", "No se pudo aplicar"))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Al ocultar la ventana: guarda en la memoria de los dispositivos (solo si cambió algo)
+/// y cierra el motor si no hay animaciones por software.
+fn go_idle(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let Ok(mut core) = state.0.lock() else { return };
+    if let Some(plan) = core.last_plan.clone() {
+        if core.persisted.as_ref() != Some(&plan) {
+            let _ = run_plan(app, &mut core, &plan, true);
+        }
+    }
+    if core.animator.is_none() {
+        if let Some(e) = core.engine.as_mut() {
+            e.stop();
+        }
+        status(app, "idle", "Motor en reposo");
+    }
+}
+
+#[tauri::command]
+fn load_settings() -> Option<Value> {
+    settings::load_from(&settings::dir())
+}
+
+#[tauri::command]
+fn save_settings(settings: Value) -> Result<(), String> {
+    settings::save_to(&settings::dir(), &settings)
+}
+
+/// Actualización encontrada en la última revisión, lista para instalar.
+struct PendingUpdate(Mutex<Option<tauri_plugin_updater::Update>>);
+
+/// Revisa GitHub Releases. Sin conexión, sin publicación o con el repositorio privado
+/// responde "sin actualizaciones" en silencio.
+#[tauri::command]
+async fn check_update(app: AppHandle) -> Option<Value> {
+    use tauri_plugin_updater::UpdaterExt;
+    let update = app.updater().ok()?.check().await.ok()??;
+    let info = json!({ "version": update.version, "notes": update.body });
+    if let Ok(mut p) = app.state::<PendingUpdate>().0.lock() {
+        *p = Some(update);
+    }
+    Some(info)
+}
+
+/// Descarga, verifica la firma e instala. En Windows el instalador cierra y reabre Fly Hub.
+#[tauri::command]
+async fn install_update(app: AppHandle) -> Result<(), String> {
+    let update = app
+        .state::<PendingUpdate>()
+        .0
+        .lock()
+        .map_err(|_| "Estado interno no disponible.")?
+        .clone() // se conserva: si falla, se puede reintentar
+        .ok_or("No hay una actualización pendiente. Vuelve a abrir Fly Hub para revisar.")?;
+    // Las luces siguen mientras se descarga; el motor se detiene recién al instalar.
+    let mut downloaded: u64 = 0;
+    let mut last_pct: i64 = -1;
+    let progress = app.clone();
+    let bytes = update
+        .download(
+            move |chunk, total| {
+                downloaded += chunk as u64;
+                let pct = total.map(|t| (downloaded * 100 / t.max(1)) as i64).unwrap_or(-1);
+                // Un aviso por cada 1 % (o cada ~256 KB si no se conoce el tamaño).
+                if pct != last_pct || (pct < 0 && downloaded % (256 * 1024) < chunk as u64) {
+                    last_pct = pct;
+                    let _ = progress.emit("update-progress", json!({ "stage": "download", "downloaded": downloaded, "total": total }));
+                }
+            },
+            || {},
+        )
+        .await
+        .map_err(|e| format!("No se pudo descargar la actualización: {e}"))?;
+    // Aquí la descarga ya está completa y con la firma verificada.
+    let _ = app.emit("update-progress", json!({ "stage": "install" }));
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        if let Ok(mut core) = state.0.lock() {
+            core.animator = None;
+            core.engine = None;
+        }
+        update.install(bytes).map_err(|e| {
+            // No se instaló: las luces vuelven a como estaban.
+            if let Ok(mut core) = state.0.lock() {
+                if let Some(plan) = core.last_plan.clone() {
+                    let _ = run_plan(&app, &mut core, &plan, false);
+                }
+            }
+            format!("No se pudo instalar la actualización: {e}")
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Estilos de Fly Hub 3 emparejados con los componentes detectados ahora.
+#[tauri::command(async)]
+fn legacy_import(app: AppHandle) -> Vec<legacy::LegacyItem> {
+    let Some(path) = legacy::path() else { return Vec::new() };
+    let Ok(text) = std::fs::read_to_string(path) else { return Vec::new() };
+    let Ok(json) = serde_json::from_str::<Value>(&text) else { return Vec::new() };
+    let state = app.state::<AppState>();
+    let Ok(core) = state.0.lock() else { return Vec::new() };
+    let known: Vec<legacy::Known> = core
+        .devices
+        .iter()
+        .filter(|e| e.device.writable)
+        .map(|e| legacy::Known {
+            id: &e.device.id,
+            name: &e.controller.name,
+            location: &e.controller.location,
+            zoned: e.device.zone_studio,
+            native: e.device.native_modes.iter().map(|m| m.name.clone()).collect(),
+        })
+        .collect();
+    legacy::map(&json, &known)
+}
+
+/// Ajustes de la app en Fly Hub 3, para importarlos en el primer uso.
+#[tauri::command]
+fn legacy_app_settings() -> Option<Value> {
+    legacy::app_settings()
+}
+
+/// Lo que la interfaz necesita para avisar de problemas del equipo.
+#[tauri::command(async)]
+fn environment_info() -> Value {
+    json!({
+        "elevated": engine::is_elevated(),
+        "pawnio": engine::pawnio_installed(),
+        "version": env!("CARGO_PKG_VERSION"),
+    })
+}
+
+fn is_boot() -> bool {
+    std::env::args().any(|a| a == "--boot")
+}
+
+/// Arranque con Windows: la ventana no se muestra.
+#[tauri::command]
+fn boot_mode() -> bool {
+    is_boot()
+}
+
+/// Fin del arranque: si no hay animación por software, Fly Hub se cierra y libera todo.
+#[tauri::command]
+fn boot_finish(app: AppHandle, keep_running: bool) {
+    if !keep_running {
+        if let Ok(mut core) = app.state::<AppState>().0.lock() {
+            core.animator = None;
+            core.engine = None;
+        }
+        app.exit(0);
+    }
+}
+
+/// "Minimizar y cerrar en la bandeja" (como en Fly Hub 3). Activado por defecto.
+static TRAY_MODE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+fn tray_mode() -> bool {
+    TRAY_MODE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+#[tauri::command]
+fn set_tray_mode(enabled: bool) {
+    TRAY_MODE.store(enabled, std::sync::atomic::Ordering::Relaxed);
+}
+
+const STARTUP_TASK: &str = "Fly Hub";
+
+fn schtasks(args: &[&str]) -> std::io::Result<std::process::Output> {
+    let mut cmd = std::process::Command::new(engine::system_exe("schtasks.exe"));
+    cmd.args(args);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // sin ventana de consola
+    }
+    cmd.output()
+}
+
+/// Iniciar con Windows: la misma tarea que crea el instalador (permisos de administrador, sin aviso).
+#[tauri::command(async)]
+fn start_with_windows() -> bool {
+    schtasks(&["/Query", "/TN", STARTUP_TASK]).map(|o| o.status.success()).unwrap_or(false)
+}
+
+#[tauri::command(async)]
+fn set_start_with_windows(enabled: bool) -> Result<(), String> {
+    let out = if enabled {
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let action = format!("\"{}\" --boot", exe.display());
+        schtasks(&["/Create", "/TN", STARTUP_TASK, "/SC", "ONLOGON", "/DELAY", "0000:10", "/RL", "HIGHEST", "/TR", &action, "/F"])
+    } else {
+        if !start_with_windows() {
+            return Ok(());
+        }
+        schtasks(&["/Delete", "/TN", STARTUP_TASK, "/F"])
+    };
+    match out {
+        Ok(o) if o.status.success() => Ok(()),
+        _ => Err("Windows no permitió cambiar el inicio automático. Abre Fly Hub desde su acceso directo (necesita permisos de administrador).".into()),
+    }
+}
+
+#[tauri::command]
+async fn window_minimize(app: AppHandle, window: tauri::WebviewWindow) {
+    if tray_mode() {
+        hide_main(&window.as_ref().window());
+        let _ = tauri::async_runtime::spawn_blocking(move || go_idle(&app)).await;
+    } else {
+        let _ = window.minimize();
+        let _ = window.emit("window-visible", false);
+    }
+}
+
+/// WebView2 no se entera cuando la ventana se oculta y seguiría dibujando la
+/// vista previa: se lo avisamos para que se pause.
+#[tauri::command]
+fn window_visible(window: tauri::WebviewWindow) -> bool {
+    window.is_visible().unwrap_or(true) && !window.is_minimized().unwrap_or(false)
+}
+
+fn hide_main<R: tauri::Runtime>(window: &tauri::Window<R>) {
+    let _ = window.hide();
+    let _ = window.emit("window-visible", false);
+}
+
+#[tauri::command]
+fn window_show(app: AppHandle) {
+    show_main(&app);
+}
+
+/// Cierra Fly Hub de verdad: guarda en la memoria de los dispositivos si cambió algo y apaga el motor.
+fn quit_app(app: &AppHandle) {
+    go_idle(app);
+    if let Ok(mut core) = app.state::<AppState>().0.lock() {
+        core.animator = None;
+        core.engine = None;
+    }
+    app.exit(0);
+}
+
+#[tauri::command]
+async fn window_hide(app: AppHandle, window: tauri::WebviewWindow) {
+    hide_main(&window.as_ref().window());
+    let _ = tauri::async_runtime::spawn_blocking(move || go_idle(&app)).await;
+}
+
+fn show_main(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.show();
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+        let _ = w.emit("window-visible", true);
+    }
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(AppState(Mutex::new(Core::default())))
+        .manage(PendingUpdate(Mutex::new(None)))
+        .invoke_handler(tauri::generate_handler![
+            scan_devices, apply_plan, load_settings, save_settings,
+            check_update, install_update, legacy_import, environment_info,
+            boot_mode, boot_finish, window_minimize, window_hide, window_show, window_visible,
+            set_tray_mode, start_with_windows, set_start_with_windows, legacy_app_settings
+        ])
+        .on_window_event(|window, event| match event {
+            // Con la bandeja activada, cerrar oculta la ventana (los efectos siguen); si no, sale.
+            tauri::WindowEvent::CloseRequested { api, .. } => {
+                api.prevent_close();
+                hide_main(window);
+                let app = window.app_handle().clone();
+                let keep = tray_mode();
+                tauri::async_runtime::spawn_blocking(move || if keep { go_idle(&app) } else { quit_app(&app) });
+            }
+            // Minimizar desde Windows (Win+D, barra de tareas) también va a la bandeja.
+            tauri::WindowEvent::Resized(_) => {
+                let min = window.is_minimized().unwrap_or(false);
+                if tray_mode() && min {
+                    hide_main(window);
+                    let _ = window.unminimize();
+                    let _ = window.hide();
+                } else {
+                    let shown = !min && window.is_visible().unwrap_or(true);
+                    let _ = window.emit("window-visible", shown);
+                }
+            }
+            tauri::WindowEvent::Focused(true) => {
+                let _ = window.emit("window-visible", true);
+            }
+            _ => {}
+        })
+        .setup(|app| {
+            if let Ok(dir) = app.path().resource_dir() {
+                engine::set_resource_dir(dir);
+            }
+            // La ventana parte oculta; solo se muestra si no es el arranque con Windows.
+            if !is_boot() {
+                show_main(app.handle());
+            }
+            let open = MenuItem::with_id(app, "open", "Abrir Fly Hub", true, None::<&str>)?;
+            let quit = MenuItem::with_id(app, "quit", "Salir", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&open, &quit])?;
+            let mut tray = TrayIconBuilder::with_id("main")
+                .tooltip("Fly Hub")
+                .menu(&menu)
+                .show_menu_on_left_click(false)
+                .on_menu_event(|app, event| match event.id.as_ref() {
+                    "open" => show_main(app),
+                    "quit" => {
+                        let app = app.clone();
+                        tauri::async_runtime::spawn_blocking(move || quit_app(&app));
+                    }
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
+                        show_main(tray.app_handle());
+                    }
+                });
+            if let Some(icon) = app.default_window_icon() {
+                tray = tray.icon(icon.clone());
+            }
+            tray.build(app)?;
+            Ok(())
+        })
+        .build(tauri::generate_context!())
+        .expect("no se pudo iniciar Fly Hub")
+        .run(|app, event| {
+            // Pase lo que pase al salir, no se deja OpenRGB abierto.
+            if let tauri::RunEvent::Exit = event {
+                if let Ok(mut core) = app.state::<AppState>().0.lock() {
+                    core.animator = None;
+                    core.engine = None;
+                }
+            }
+        });
+}

@@ -1,0 +1,17 @@
+{
+  "name": "fly-hub",
+  "private": true,
+  "license": "UNLICENSED",
+  "version": "4.2.5",
+  "scripts": {
+    "ui": "node dev-server.mjs",
+    "dev": "tauri dev",
+    "build": "tauri build",
+    "tauri": "tauri",
+    "engine": "node scripts/prepare-engine.mjs",
+    "release": "node scripts/release.mjs"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2"
+  }
+}

@@ -1,0 +1,45 @@
+name: Informe de error
+description: Reporta un problema reproducible de detección, interfaz o iluminación.
+title: "[Bug]: "
+labels: [bug]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Versión de Fly Hub
+      description: Aparece abajo a la derecha de la ventana y en Ajustes.
+      placeholder: 4.2.5
+    validations:
+      required: true
+  - type: input
+    id: hardware
+    attributes:
+      label: Hardware y conexión
+      placeholder: Marca, modelo y qué tipo de componente es (placa, RAM, gráfica...)
+    validations:
+      required: true
+  - type: textarea
+    id: current
+    attributes:
+      label: Qué ocurre
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Qué esperabas
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Pasos para reproducirlo
+    validations:
+      required: true
+  - type: checkboxes
+    id: safety
+    attributes:
+      label: Privacidad y seguridad
+      options:
+        - label: Revisé los registros y eliminé rutas personales, credenciales e identificadores sensibles.
+          required: true

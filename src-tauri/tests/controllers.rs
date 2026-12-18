@@ -1,0 +1,199 @@
+//! Pruebas con muestras anónimas de controladores (placa, gráfica, memorias y un mando que no es
+//! compatible). Se leyeron en modo solo lectura con `examples/read_only_dump.rs`, sin número de
+//! serie ni identificadores del equipo. Todo corre contra el servidor simulado.
+
+use flyhub_lib::apply::{apply_item, PlanItem};
+use flyhub_lib::devices;
+use flyhub_lib::openrgb::mock::{MockServer, Packet};
+use flyhub_lib::openrgb::parser::{parse_controller, Controller};
+use flyhub_lib::openrgb::protocol::{self as p, Client};
+
+const CORSAIR: u32 = 0;
+const ENE_1: u32 = 1;
+const GPU: u32 = 3;
+const OTHER: u32 = 4;
+const BOARD: u32 = 5;
+
+fn fixtures() -> Vec<Controller> {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/controllers");
+    let version: u32 = std::fs::read_to_string(dir.join("version.txt")).unwrap().trim().parse().unwrap();
+    (0..6)
+        .map(|i| parse_controller(&std::fs::read(dir.join(format!("controller_{i}.bin"))).unwrap(), version).unwrap())
+        .collect()
+}
+
+fn item(effect: &str, brightness: u8) -> PlanItem {
+    PlanItem { device_id: String::new(), effect: effect.into(), color: "#65DED5".into(), brightness, speed: 50, zones: Vec::new(), native: None, color2: None, direction: None }
+}
+
+/// Aplica y devuelve los paquetes que recibió el servidor simulado.
+fn run(device: u32, effect: &str, brightness: u8, persist: bool) -> (Controller, Vec<Packet>) {
+    let s = MockServer::start(fixtures()).unwrap();
+    let mut cl = Client::connect(s.addr).unwrap();
+    let c = cl.controller(device).unwrap();
+    apply_item(&mut cl, device, &c, &item(effect, brightness), persist).unwrap();
+    cl.controller_count().unwrap(); // misma conexión: lo anterior ya fue procesado
+    (c, s.writes())
+}
+
+fn mode_name(c: &Controller, pk: &Packet) -> String {
+    let i = i32::from_le_bytes(pk.body[4..8].try_into().unwrap()) as usize;
+    c.modes[i].name.clone()
+}
+
+fn modes_used(c: &Controller, w: &[Packet]) -> Vec<String> {
+    w.iter().filter(|x| x.kind == p::UPDATE_MODE).map(|x| mode_name(c, x)).collect()
+}
+
+fn saves(w: &[Packet]) -> usize {
+    w.iter().filter(|x| x.kind == p::SAVE_MODE).count()
+}
+
+#[test]
+fn real_snapshot_is_complete() {
+    let list = devices::build(&fixtures());
+    let summary: Vec<_> = list.iter().map(|d| (d.kind.to_string(), d.writable)).collect();
+    assert_eq!(summary, [("ram", true), ("ram", true), ("ram", true), ("gpu", true), ("other", false), ("board", true)].map(|(k, w)| (k.to_string(), w)).to_vec());
+    assert!(fixtures().iter().all(|c| c.serial.is_empty()), "los datos de prueba no llevan número de serie");
+}
+
+#[test]
+fn unsupported_device_is_never_written() {
+    let list = devices::build(&fixtures());
+    assert!(!list[OTHER as usize].writable);
+}
+
+#[test]
+fn every_effect_maps_to_a_native_mode_on_each_writable_device() {
+    // Qué modo real usa cada efecto. Si un nombre cambia en una versión de OpenRGB, esta prueba avisa.
+    let expected: &[(u32, &str, &str)] = &[
+        (CORSAIR, "static", "Custom"),
+        (CORSAIR, "breathing", "Color Pulse"),
+        (CORSAIR, "cycle", "Rainbow Wave"),
+        (ENE_1, "static", "Static"),
+        (ENE_1, "breathing", "Breathing"),
+        (ENE_1, "cycle", "Spectrum Cycle"),
+        (ENE_1, "off", "Off"),
+        (GPU, "static", "Direct"),
+        (GPU, "breathing", "Breathing"),
+        (GPU, "cycle", "Spectrum Cycle"),
+        (BOARD, "static", "Static"),
+        (BOARD, "breathing", "Breathing"),
+        (BOARD, "cycle", "Spectrum Cycle"),
+        (BOARD, "off", "Off"),
+    ];
+    for (device, effect, mode) in expected {
+        let (c, w) = run(*device, effect, 100, false);
+        assert_eq!(modes_used(&c, &w), vec![mode.to_string()], "{} / {effect}", c.name);
+        assert_eq!(saves(&w), 0, "{} / {effect}: sin persistir no se guarda", c.name);
+    }
+}
+
+#[test]
+fn off_without_native_mode_paints_black() {
+    for device in [CORSAIR, GPU] {
+        let (c, w) = run(device, "off", 100, false);
+        let leds = w.iter().find(|x| x.kind == p::UPDATE_LEDS).expect("escribe LEDs");
+        let n = u16::from_le_bytes(leds.body[4..6].try_into().unwrap()) as usize;
+        assert_eq!(n, c.colors.len());
+        assert!(leds.body[6..6 + n * 4].iter().all(|b| *b == 0), "{} queda en negro", c.name);
+    }
+}
+
+#[test]
+fn flash_memory_rules_on_real_devices() {
+    // Corsair: 3.13 solo guardaba si el usuario lo activaba a mano.
+    assert_eq!(saves(&run(CORSAIR, "static", 100, true).1), 0);
+    // ASRock y ENE: sus modos no anuncian guardado manual, así que no se guarda.
+    assert_eq!(saves(&run(BOARD, "static", 100, true).1), 0);
+    assert_eq!(saves(&run(ENE_1, "static", 100, true).1), 0);
+    // GPU Gigabyte: Direct sí anuncia guardado; se guarda una vez y se repite el color.
+    let (_, w) = run(GPU, "static", 100, true);
+    assert_eq!(saves(&w), 1);
+    let kinds: Vec<u32> = w.iter().map(|x| x.kind).collect();
+    assert_eq!(kinds, vec![p::UPDATE_MODE, p::UPDATE_LEDS, p::SAVE_MODE, p::UPDATE_LEDS]);
+}
+
+#[test]
+fn gigabyte_color_cycle_value_is_corrected() {
+    let c = &fixtures()[GPU as usize];
+    let cc = c.modes.iter().find(|m| m.name == "Color Cycle").unwrap();
+    assert_eq!(cc.value, 0x110, "el controlador real reporta el valor erróneo que 3.13 corregía");
+}
+
+#[test]
+fn reversed_speed_ranges_are_respected() {
+    // ENE (4..0) y ASRock (255..0) anuncian la velocidad al revés: el mínimo es el número mayor.
+    let (c, w) = run(BOARD, "breathing", 100, false);
+    let m = &c.modes[2];
+    assert_eq!((m.speed_min, m.speed_max), (255, 0));
+    let speed_at = 8 + 2 + "Breathing".len() + 1 + 4 + 4 + 4 * 6; // nombre, valor, flags y 6 rangos
+    let speed = u32::from_le_bytes(w[0].body[speed_at..speed_at + 4].try_into().unwrap());
+    assert!((126..=129).contains(&speed), "50% de 255..0 da un valor intermedio, no {speed}");
+}
+
+#[test]
+fn zone_studio_only_where_it_is_safe() {
+    let all = fixtures();
+    let list = devices::build(&all);
+    let studio: Vec<&str> = list.iter().filter(|d| d.zone_studio).map(|d| d.kind).collect();
+    assert_eq!(studio, vec!["board"], "solo la placa: ENE queda fuera (igual que 3.13) y la Corsair guarda sola");
+    assert_eq!(list[BOARD as usize].zones.len(), 7);
+    assert!(!list[CORSAIR as usize].animatable, "la Corsair RS nunca recibe animaciones por software");
+    assert!(!flyhub_lib::apply::can_animate(&all[CORSAIR as usize]));
+    assert!(list[ENE_1 as usize].animatable && list[GPU as usize].animatable);
+}
+
+#[test]
+fn board_zones_use_direct_mode_and_never_save() {
+    use flyhub_lib::zones::{self, ZoneLook};
+    let s = MockServer::start(fixtures()).unwrap();
+    let mut cl = Client::connect(s.addr).unwrap();
+    let c = cl.controller(BOARD).unwrap();
+    let looks = vec![
+        ZoneLook { name: "PCH".into(), effect: "solid".into(), color: "#FF0000".into(), brightness: 100, speed: 50, mono: false },
+        ZoneLook { name: "PCB".into(), effect: "stack".into(), color: "#FFFFFF".into(), brightness: 100, speed: 50, mono: false },
+    ];
+    let animated = zones::apply(&mut cl, BOARD, &c, &looks).unwrap();
+    cl.controller_count().unwrap();
+    assert!(animated, "stack es animado: Fly Hub debe quedar activo");
+    let w = s.writes();
+    let kinds: Vec<u32> = w.iter().map(|x| x.kind).collect();
+    assert_eq!(kinds, vec![p::SET_CUSTOM_MODE, p::UPDATE_LEDS]);
+    assert_eq!(saves(&w), 0);
+
+    let frame = zones::render(&c, &looks, 0.0);
+    let pch = c.zones.iter().find(|z| z.name == "PCH").unwrap();
+    assert!(frame[pch.start..pch.start + pch.leds].iter().all(|x| (x.r, x.g, x.b) == (255, 0, 0)));
+    let io = c.zones.iter().find(|z| z.name == "IO Cover").unwrap();
+    assert_eq!(frame[io.start..io.start + io.leds], c.colors[io.start..io.start + io.leds], "las zonas sin configurar quedan como están");
+}
+
+#[test]
+fn zones_are_refused_on_unsafe_devices() {
+    use flyhub_lib::zones::{self, ZoneLook};
+    let s = MockServer::start(fixtures()).unwrap();
+    let mut cl = Client::connect(s.addr).unwrap();
+    let look = vec![ZoneLook { name: "DRAM".into(), effect: "rainbow".into(), color: "#FFFFFF".into(), brightness: 100, speed: 50, mono: false }];
+    for dev in [CORSAIR, ENE_1] {
+        let c = cl.controller(dev).unwrap();
+        assert!(zones::apply(&mut cl, dev, &c, &look).is_err());
+    }
+    cl.controller_count().unwrap();
+    assert!(s.writes().is_empty());
+}
+
+#[test]
+fn corsair_native_rain_is_written_once_like_fly_hub_3() {
+    use flyhub_lib::apply::{configure_native, NativeLook};
+    let ctrls = fixtures();
+    let corsair = ctrls.iter().find(|c| c.name.contains("Corsair")).unwrap();
+    let n = NativeLook { mode: "Rain".into(), colors: vec!["#FFFFFF".into(), "#FF0000".into()], direction: Some(3) };
+    let (i, m) = configure_native(corsair, &n, 100, 100).expect("Rain existe");
+    assert_eq!(corsair.modes[i].name, "Rain");
+    assert_eq!(m.colors.len(), 2);
+    assert_eq!(m.direction, 3);
+    assert_eq!(m.speed, corsair.modes[i].speed_max, "velocidad 100 %");
+    // Direct/Custom nunca se ofrecen como efecto propio.
+    assert!(configure_native(corsair, &NativeLook { mode: "Direct".into(), colors: vec![], direction: None }, 100, 50).is_none());
+}
