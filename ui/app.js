@@ -89,7 +89,7 @@ const undoStack = [];
 let undoTimer = 0;
 let selected = { id: null, zone: null };
 const clone = (o) => JSON.parse(JSON.stringify(o));
-const defaultApp = () => ({ showOnStartup: true, trayMode: true });
+const defaultApp = () => ({ showOnStartup: true, trayMode: true, autoUpdate: true });
 const freshSettings = () => ({
   version: 2, firstRunDone: false, power: true, activeScene: null,
   global: { ...THEMES[0].look }, devices: {}, favorites: [], app: defaultApp(),
@@ -807,6 +807,7 @@ async function renderSettings() {
   const app = settings.app;
   $('#set-show').setAttribute('aria-checked', String(app.showOnStartup));
   $('#set-tray').setAttribute('aria-checked', String(app.trayMode));
+  $('#set-update').setAttribute('aria-checked', String(app.autoUpdate));
   $('#set-start').setAttribute('aria-checked', String(await api.startWithWindows().catch(() => false)));
   const favs = settings.favorites || [];
   $('#fav-list').replaceChildren(...favs.map((f) => el('span', { class: 'fav' }, el('i', { style: `--c:${f}` }), f,
@@ -842,6 +843,7 @@ function wireSettings() {
     updateCloseLabel();
     saveSettings();
   });
+  $('#set-update').addEventListener('click', (e) => { settings.app.autoUpdate = !settings.app.autoUpdate; e.currentTarget.setAttribute('aria-checked', String(settings.app.autoUpdate)); saveSettings(); });
   $('#reimport').addEventListener('click', reimportLegacy);
   $('#rescan').addEventListener('click', async (e) => {
     const btn = e.currentTarget;
@@ -962,7 +964,7 @@ function wizardImport(legacy) {
     applyLegacy(legacy);
     await finishWizard();
   };
-  $('#wiz-finish').onclick = () => { $('#wizard').hidden = true; showMain({ intro: true }); };
+  $('#wiz-finish').onclick = () => { $('#wizard').hidden = true; showMain({ intro: true }); checkUpdates(); watchUpdates(); };
 }
 async function finishWizard() {
   settings.firstRunDone = true;
@@ -983,7 +985,7 @@ function wizardStyle() {
   }, el('span', { class: 'theme-bar', style: `--g:${t.g}` }), el('strong', {}, t.name), el('span', {}, t.desc))));
   draw();
   $('#apply-theme').onclick = async () => { settings.global = { ...chosen.look }; await finishWizard(); };
-  $('#wiz-finish').onclick = () => { $('#wizard').hidden = true; showMain({ intro: true }); };
+  $('#wiz-finish').onclick = () => { $('#wizard').hidden = true; showMain({ intro: true }); checkUpdates(); watchUpdates(); };
 }
 async function scan(onDevice) {
   try { return await api.scan(onDevice); }
@@ -1004,7 +1006,6 @@ function showMain({ intro = false } = {}) {
   }
   showEnvironment();
   offerZoneImport();
-  setTimeout(checkUpdates, 1500);
 }
 async function showEnvironment() {
   const note = $('#foot-note');
@@ -1053,16 +1054,48 @@ async function offerNativeImport() {
 // El botón de la barra abre una ventana con la versión nueva y sus notas. Al actualizar se ve
 // la descarga real, luego la instalación (Fly Hub se cierra y vuelve a abrirse solo).
 let pendingUpdate = null;
-async function checkUpdates() {
+let lastCheck = 0;
+const CHECK_EVERY = 15 * 60e3;
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+const updating = () => !$('#update-card').hidden;
+// Busca una versión nueva y muestra el botón. Devuelve false si no se pudo revisar (sin conexión).
+async function checkUpdates({ hidden = false } = {}) {
+  if (updating()) return true;
+  lastCheck = Date.now();
   try {
-    const u = await api.checkUpdate();
-    if (!u) return;
-    pendingUpdate = u;
+    const u = await Promise.race([api.checkUpdate(hidden), pause(20e3).then(() => { throw new Error('sin respuesta'); })]);
+    if (updating()) return true;
+    pendingUpdate = u || null;
     const pill = $('#update-pill');
-    pill.hidden = false;
-    pill.title = `Fly Hub ${u.version} está disponible`;
-    pill.onclick = openUpdate;
-  } catch { /* sin conexión: se intenta de nuevo en la próxima apertura */ }
+    pill.hidden = !u;
+    if (u) { pill.title = `Fly Hub ${u.version} está disponible`; pill.onclick = openUpdate; }
+    return true;
+  } catch { return false; }
+}
+// Con Fly Hub abierto solo se avisa con el botón: cada 15 minutos, o al volver a la ventana.
+function watchUpdates() {
+  setInterval(checkUpdates, CHECK_EVERY);
+  window.addEventListener('focus', () => { if (Date.now() - lastCheck > 2 * 60e3) checkUpdates(); });
+}
+// Al encender el PC o abrir Fly Hub, la versión nueva se instala sola. Como máximo dos intentos
+// por versión al día: si algo falla no queda reiniciándose, y el botón sigue disponible.
+async function autoUpdate({ hidden = false, tries = 1 } = {}) {
+  let ok = await checkUpdates({ hidden });
+  for (let i = 1; !ok && i < tries; i++) { await pause(15e3); ok = await checkUpdates({ hidden }); }
+  if (!pendingUpdate || !settings.app.autoUpdate || updating()) return;
+  const { version } = pendingUpdate;
+  const prev = settings.app.updateTry;
+  const count = prev && prev.version === version && Date.now() - prev.at < 24 * 3600e3 ? prev.count : 0;
+  if (count >= 2) return;
+  settings.app.updateTry = { version, count: count + 1, at: Date.now() };
+  // Sin poder anotar el intento no hay límite: mejor dejarlo en manos del botón.
+  try { await api.saveSettings(settings); } catch { return; }
+  await openUpdate();
+  if (await runUpdate()) return;
+  closeUpdate();
+  await pause(400); // termina la animación de cierre
+  toast('No se pudo actualizar ahora. Puedes intentarlo con el botón de arriba.');
+  if (hidden) await checkUpdates(); // si lo intenta la persona, que vuelva con la ventana abierta
 }
 const mb = (b) => (b / 1048576).toLocaleString('es-CL', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const UPD_TITLES = { ready: (v) => `Fly Hub ${v} está lista`, download: (v) => `Descargando Fly Hub ${v}`, install: (v) => `Instalando Fly Hub ${v}`, error: () => 'No se pudo actualizar' };
@@ -1100,9 +1133,11 @@ async function runUpdate() {
     await api.installUpdate();
     // En Windows el instalador cierra Fly Hub antes de llegar aquí; si no, queda el aviso.
     updStage('install', 'Instalando… Fly Hub se cerrará y volverá a abrirse solo.');
+    return true;
   } catch (e) {
     updStage('error', errText(e));
     $('#upd-go').textContent = 'Reintentar';
+    return false;
   }
 }
 // Con una ventana abierta (Ajustes o Actualización), Tab recorre solo sus controles.
@@ -1166,6 +1201,7 @@ async function migrate() {
     const prev = await api.legacyAppSettings().catch(() => null);
     if (prev) for (const [k, v] of Object.entries(prev)) if (v != null && k in settings.app) settings.app[k] = v;
   }
+  settings.app.autoUpdate ??= true;
   settings.version = 2;
 }
 
@@ -1173,13 +1209,18 @@ async function migrate() {
 // salvo que haya animaciones o que el usuario quiera ver la ventana.
 async function bootApply() {
   if (!settings.firstRunDone) return api.bootFinish(false);
-  try { devices = await api.scan(() => {}); } catch { return api.bootFinish(false); }
+  // Aunque la búsqueda falle se revisa si hay versión nueva: puede ser justo la que lo arregla.
+  devices = await api.scan(() => {}).catch(() => []);
   const plan = buildPlan();
   if (plan.items.length) await api.apply(plan).catch(() => {});
-  const show = settings.app.showOnStartup;
-  if (plan.needsBackground || show) showMain();
+  const show = settings.app.showOnStartup && devices.length > 0;
+  showMain();
   if (show) api.show();
-  return api.bootFinish(plan.needsBackground || show);
+  // Primero las luces; después la actualización. La red puede tardar en estar lista.
+  await autoUpdate({ hidden: true, tries: 3 });
+  const stay = plan.needsBackground || show || await api.isVisible().catch(() => false);
+  if (stay) watchUpdates();
+  return api.bootFinish(stay);
 }
 
 (async function start() {
@@ -1202,5 +1243,7 @@ async function bootApply() {
   if (!reduceMotion) { loader.classList.add('leaving'); await new Promise((r) => setTimeout(r, 300)); }
   loader.hidden = true;
   showMain({ intro: true });
-  resumeAnimations();
+  await resumeAnimations();
+  await autoUpdate();
+  watchUpdates();
 })();

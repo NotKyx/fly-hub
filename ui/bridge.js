@@ -18,7 +18,7 @@
     saveSettings: (settings) => invoke('save_settings', { settings }),
     apply: (plan) => invoke('apply_plan', { plan }),
     onEngine: (cb) => listen('engine-status', cb),
-    checkUpdate: () => invoke('check_update'),
+    checkUpdate: (hidden = false) => invoke('check_update', { hidden }),
     installUpdate: () => invoke('install_update'),
     onUpdateProgress: (cb) => listen('update-progress', cb),
     legacyImport: () => invoke('legacy_import'),
@@ -75,7 +75,7 @@
       return { applied: plan.items.length, failures: [] };
     },
     onEngine: async (cb) => { engineCb = cb; return () => {}; },
-    checkUpdate: async () => ({ version: '4.0.1', notes: 'Pantalla de actualización con progreso.\nColores puros y selector de color completo.\nLluvia en dos colores para la RAM.' }),
+    checkUpdate: async () => ({ version: '4.3.0', notes: 'Pantalla de actualización con progreso.\nColores puros y selector de color completo.\nLluvia en dos colores para la RAM.' }),
     // Demo: simula la descarga de 12 MB y la instalación.
     installUpdate: async () => {
       const total = 12_400_000;
@@ -96,7 +96,7 @@
         ] },
       { deviceId: 'demo:corsair', name: 'Memoria Corsair', supported: true, effect: 'native', color: '#FFFFFF', brightness: 100, speed: 100, note: '', native: { mode: 'Rain', colors: ['#FFFFFF', '#FF0000'], direction: 3 } },
     ],
-    environment: async () => ({ elevated: true, pawnio: true, version: '4.2.5' }),
+    environment: async () => ({ elevated: true, pawnio: true, version: '4.2.6' }),
     bootMode: async () => false,
     bootFinish: async () => {},
     minimize: async () => {},

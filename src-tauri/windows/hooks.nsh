@@ -79,8 +79,16 @@
 !macro NSIS_HOOK_POSTINSTALL
   ; Aplica las luces al iniciar sesión, con permisos de administrador y sin aviso de Windows.
   ; Fly Hub se cierra solo después, salvo que el efecto "Ola" necesite seguir animando.
+  ; Al actualizar solo se renueva si ya existía: si la persona apagó "Iniciar con Windows", se respeta.
+  StrCpy $1 0
+  ${If} $UpdateMode = 1
+    nsExec::Exec '"$SYSDIR\schtasks.exe" /Query /TN "Fly Hub"'
+    Pop $1
+  ${EndIf}
+  ${If} $1 == 0
   nsExec::Exec '"$SYSDIR\schtasks.exe" /Create /TN "Fly Hub" /SC ONLOGON /DELAY 0000:10 /RL HIGHEST /TR "\"$INSTDIR\FlyHub.exe\" --boot" /F'
   Pop $1
+  ${EndIf}
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL

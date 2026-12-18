@@ -1,6 +1,6 @@
 [package]
 name = "flyhub"
-version = "4.2.5"
+version = "4.2.6"
 description = "Fly Hub: iluminación RGB unificada para Windows"
 authors = ["Fly Labs"]
 edition = "2021"

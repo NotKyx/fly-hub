@@ -2,6 +2,12 @@
 
 Fly Hub está en pruebas y mejora constante. Aquí se anota lo que cambia en cada versión.
 
+## 4.2.6 · 18 de diciembre de 2026
+
+- Al encender el PC o abrir Fly Hub, las versiones nuevas se instalan solas. Se puede desactivar en Ajustes.
+- Con Fly Hub abierto, el botón de actualización aparece sin tener que reiniciarlo: revisa cada 15 minutos y al volver a la ventana.
+- Al actualizar se respeta si tenías apagado "Iniciar con Windows".
+
 ## 4.2.5 · 18 de diciembre de 2026
 
 Primera versión pública.

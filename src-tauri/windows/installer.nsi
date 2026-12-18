@@ -496,7 +496,13 @@ Function .onInstSuccess
     ${GetOptions} $InstallerArgs "/R" $LaunchArgs
     ${IfNot} ${Errors}
       ${GetOptions} $InstallerArgs "/ARGS" $LaunchArgs
-      nsis_tauri_utils::RunAsUser "$INSTDIR\${MAINBINARYNAME}.exe" "$LaunchArgs"
+      ${If} $UpdateMode = 1
+        ; Actualización desde Fly Hub, que ya corre como administrador: se reabre con los mismos
+        ; permisos. Con RunAsUser Windows volvería a pedir confirmación, también al encender el PC.
+        Exec '"$INSTDIR\${MAINBINARYNAME}.exe" $LaunchArgs'
+      ${Else}
+        nsis_tauri_utils::RunAsUser "$INSTDIR\${MAINBINARYNAME}.exe" "$LaunchArgs"
+      ${EndIf}
     ${EndIf}
   ${EndIf}
 FunctionEnd

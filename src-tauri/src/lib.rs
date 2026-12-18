@@ -256,17 +256,22 @@ fn save_settings(settings: Value) -> Result<(), String> {
 /// Actualización encontrada en la última revisión, lista para instalar.
 struct PendingUpdate(Mutex<Option<tauri_plugin_updater::Update>>);
 
-/// Revisa GitHub Releases. Sin conexión, sin publicación o con el repositorio privado
-/// responde "sin actualizaciones" en silencio.
+/// Revisa GitHub Releases. `Ok(None)` es "ya tienes la última"; `Err`, que no se pudo revisar
+/// (al encender el PC la red puede tardar, y la interfaz lo intenta de nuevo).
+/// `hidden`: tras instalar, Fly Hub vuelve como en el arranque con Windows, sin abrir la ventana.
 #[tauri::command]
-async fn check_update(app: AppHandle) -> Option<Value> {
+async fn check_update(app: AppHandle, hidden: bool) -> Result<Option<Value>, String> {
     use tauri_plugin_updater::UpdaterExt;
-    let update = app.updater().ok()?.check().await.ok()??;
+    // Va después de los argumentos actuales, que el instalador repite al reabrir: manda el último.
+    let updater = app.updater_builder().installer_arg(if hidden { "--boot" } else { "--show" }).build().map_err(|e| e.to_string())?;
+    let Some(update) = updater.check().await.map_err(|e| e.to_string())? else {
+        return Ok(None);
+    };
     let info = json!({ "version": update.version, "notes": update.body });
     if let Ok(mut p) = app.state::<PendingUpdate>().0.lock() {
         *p = Some(update);
     }
-    Some(info)
+    Ok(Some(info))
 }
 
 /// Descarga, verifica la firma e instala. En Windows el instalador cierra y reabre Fly Hub.
@@ -360,7 +365,12 @@ fn environment_info() -> Value {
 }
 
 fn is_boot() -> bool {
-    std::env::args().any(|a| a == "--boot")
+    boot_from(std::env::args())
+}
+
+/// Manda el último de `--boot` y `--show`: al reabrir tras una actualización vienen los dos.
+fn boot_from(args: impl Iterator<Item = String>) -> bool {
+    args.filter(|a| a == "--boot" || a == "--show").last().is_some_and(|a| a == "--boot")
 }
 
 /// Arranque con Windows: la ventana no se muestra.
@@ -567,4 +577,18 @@ pub fn run() {
                 }
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::boot_from;
+
+    #[test]
+    fn last_launch_argument_wins() {
+        let boot = |a: &[&str]| boot_from(a.iter().map(|s| s.to_string()));
+        assert!(!boot(&["FlyHub.exe"]));
+        assert!(boot(&["FlyHub.exe", "--boot"]));
+        assert!(!boot(&["FlyHub.exe", "--boot", "--show"]));
+        assert!(boot(&["FlyHub.exe", "--show", "--boot"]));
+    }
 }

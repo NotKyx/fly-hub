@@ -64,7 +64,10 @@ Dentro de una misma marca hay modelos muy distintos, así que alguno puede no re
 
 ### Actualizaciones
 
-Fly Hub avisa cuando hay una versión nueva y la instala si aceptas. Solo admite actualizaciones firmadas por Fly Labs.
+- **Al encender el PC o abrir Fly Hub**, la versión nueva se instala sola y tus luces vuelven como estaban.
+- **Si ya está abierto**, aparece un botón y tú eliges cuándo actualizar.
+
+Puedes desactivar la instalación automática en **Ajustes → Actualizar automáticamente**. Solo admite actualizaciones firmadas por Fly Labs.
 
 ## Preguntas frecuentes
 
@@ -110,6 +113,11 @@ La interfaz y el núcleo son propios, hechos en [Rust](https://www.rust-lang.org
 - [Reportar un error o pedir un componente](https://github.com/NotKyx/fly-hub/issues/new/choose)
 - [Cómo colaborar](CONTRIBUTING.md)
 - [Reportar un problema de seguridad](SECURITY.md)
+
+## Cómo se hizo
+
+> [!NOTE]
+> Este programa fue trabajado a detalle, combinando conocimientos de programación y *vibe coding* (desarrollo con ayuda de inteligencia artificial).
 
 ## Licencia
 
