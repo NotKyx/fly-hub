@@ -52,6 +52,8 @@ cargo test --manifest-path src-tauri/Cargo.toml
 
 Nunca tocan hardware real: usan el servidor simulado y muestras anónimas de controladores.
 
+Antes de cambiar la versión de OpenRGB, léela en modo solo lectura (más abajo) y pasa las pruebas sobre esa muestra: `FLYHUB_FIXTURES=<carpeta_anonima> cargo test --manifest-path src-tauri/Cargo.toml --test controllers`. Si cambia la ubicación de un componente, agrégala en `stable_location` (`devices.rs`) o se perderá su configuración guardada.
+
 La descarga de PawnIO usa internet, así que se prueba aparte (comprueba el archivo, no abre el instalador):
 
 ```bash

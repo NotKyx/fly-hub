@@ -102,7 +102,7 @@
         ] },
       { deviceId: 'demo:corsair', name: 'Memoria Corsair', supported: true, effect: 'native', color: '#FFFFFF', brightness: 100, speed: 100, note: '', native: { mode: 'Rain', colors: ['#FFFFFF', '#FF0000'], direction: 3 } },
     ],
-    environment: async () => ({ elevated: true, pawnio: pawnioReady, pawnioVersion: pawnioReady ? '2.2.0' : null, version: '4.2.7' }),
+    environment: async () => ({ elevated: true, pawnio: pawnioReady, pawnioVersion: pawnioReady ? '2.2.0' : null, version: '4.2.8' }),
     installPawnio: async () => {
       const total = 3_410_960;
       for (let i = 1; i <= 10; i++) { pawnioCb({ stage: 'download', downloaded: total * i / 10, total }); await wait(120); }

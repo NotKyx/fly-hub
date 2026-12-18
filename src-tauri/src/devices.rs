@@ -119,9 +119,26 @@ fn display_name(c: &Controller) -> String {
     c.name.trim().to_string()
 }
 
+/// Ubicación con el nombre que usaba OpenRGB hasta la 1.0rc3.1, para reconocer lo guardado con
+/// cualquier versión del motor. Desde la 1.1 escribe "I2C: PawnIO SMBus i801 0, address 0x59"
+/// donde antes decía "I2C: i801, address 0x59".
+pub fn stable_location(location: &str) -> String {
+    let location = location.trim();
+    let short = || {
+        let (bus, address) = location.strip_prefix("I2C: PawnIO SMBus ")?.split_once(", address ")?;
+        let name = match bus.rsplit_once(' ')?.0 {
+            "piix4_0" | "piix4_1" => "piix4",
+            "SkylakeIMC_0" | "SkylakeIMC_1" => "Intel Skylake IMC",
+            other => other,
+        };
+        Some(format!("I2C: {name}, address {address}"))
+    };
+    short().unwrap_or_else(|| location.to_string())
+}
+
 /// Identificador estable: la ubicación física no cambia aunque OpenRGB reordene la lista.
 pub fn stable_id(c: &Controller) -> String {
-    format!("orgb:{}|{}", c.location.trim(), c.name.trim())
+    format!("orgb:{}|{}", stable_location(&c.location), c.name.trim())
 }
 
 /// Construye la lista; numera los nombres repetidos ("Memoria XPG (ENE) · 2").
@@ -138,6 +155,14 @@ pub fn build(controllers: &[Controller]) -> Vec<Device> {
         native_modes: native_modes(c),
         hardware_zones: allows_writes(c) && crate::zones::supports_zones(c) && crate::asrock::hid_path(&c.location).is_some(),
     }).collect();
+    // Los nombres antiguos no distinguían el segundo bus. Si hay un componente en la misma dirección
+    // de los dos, el del primero conserva el identificador de siempre y el otro usa el completo.
+    let ids: Vec<String> = out.iter().map(|d| d.id.clone()).collect();
+    for (d, c) in out.iter_mut().zip(controllers) {
+        if c.location.contains("_1 1, address ") && ids.iter().filter(|i| **i == d.id).count() > 1 {
+            d.id = format!("orgb:{}|{}", c.location.trim(), c.name.trim());
+        }
+    }
     let names: Vec<String> = out.iter().map(|d| d.name.clone()).collect();
     let mut seen = std::collections::HashMap::<String, usize>::new();
     for d in &mut out {
@@ -148,4 +173,19 @@ pub fn build(controllers: &[Controller]) -> Vec<Device> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::stable_location;
+
+    #[test]
+    fn both_engine_spellings_name_the_same_place() {
+        assert_eq!(stable_location("I2C: PawnIO SMBus i801 0, address 0x59"), "I2C: i801, address 0x59");
+        assert_eq!(stable_location("I2C: PawnIO SMBus piix4_1 1, address 0x70"), "I2C: piix4, address 0x70");
+        assert_eq!(stable_location("I2C: PawnIO SMBus SkylakeIMC_0 0, address 0x58"), "I2C: Intel Skylake IMC, address 0x58");
+        for same in ["I2C: i801, address 0x59", "I2C: Nvidia NvAPI I2C on GPU 0, address 0x63", r"HID: \\?\HID#VID_26CE", ""] {
+            assert_eq!(stable_location(same), same);
+        }
+    }
 }

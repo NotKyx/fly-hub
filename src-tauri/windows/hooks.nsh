@@ -23,8 +23,21 @@
   Sleep 500
 !macroend
 
+; Archivos del motor OpenRGB 1.0rc3.1 (hasta Fly Hub 4.2.7) que la 1.1 ya no usa. El instalador solo
+; copia encima, así que sin esto quedarían sueltos en la carpeta y ni el desinstalador los quitaría.
+!macro FLYHUB_REMOVE_OLD_ENGINE_FILES
+  Delete "$INSTDIR\engine\OpenRGB\Qt5Core.dll"
+  Delete "$INSTDIR\engine\OpenRGB\Qt5Gui.dll"
+  Delete "$INSTDIR\engine\OpenRGB\Qt5Widgets.dll"
+  Delete "$INSTDIR\engine\OpenRGB\hidapi.dll"
+  Delete "$INSTDIR\engine\OpenRGB\libEGL.dll"
+  Delete "$INSTDIR\engine\OpenRGB\libGLESv2.dll"
+  Delete "$INSTDIR\engine\OpenRGB\styles\qwindowsvistastyle.dll"
+!macroend
+
 !macro NSIS_HOOK_PREINSTALL
   !insertmacro FLYHUB_STOP_OWN_ENGINE
+  !insertmacro FLYHUB_REMOVE_OLD_ENGINE_FILES
   ; Lo que hay en esta carpeta se ejecuta como administrador. Fuera de Archivos de programa (por
   ; ejemplo F:\Fly Hub) Windows deja que cualquier usuario la modifique: se cierra antes de copiar.
   ; SYSTEM y Administradores: control total. Usuarios: leer y ejecutar. (SID: sirven en todo idioma.)

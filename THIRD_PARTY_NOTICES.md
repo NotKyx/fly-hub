@@ -6,11 +6,10 @@ El instalador incluye el motor **OpenRGB** como un programa aparte, sin modifica
 
 | Componente | Archivos | Licencia | Código fuente |
 |---|---|---|---|
-| OpenRGB 0.9+ (1.0rc3.1) | `OpenRGB.exe` | GPL-2.0 (`licenses/gpl-2.0.txt`) | https://gitlab.com/CalcProgrammer1/OpenRGB |
-| Qt 5 | `Qt5Core.dll`, `Qt5Gui.dll`, `Qt5Widgets.dll`, `platforms/`, `styles/`, `imageformats/` | LGPL-3.0 (`licenses/lgpl-3.0.txt`, `licenses/gpl-3.0.txt`) | https://download.qt.io/archive/qt/ |
-| ANGLE | `libEGL.dll`, `libGLESv2.dll` | BSD-3-Clause | https://chromium.googlesource.com/angle/angle |
+| OpenRGB 1.1 | `OpenRGB.exe` | GPL-2.0 (`licenses/gpl-2.0.txt`) | https://codeberg.org/OpenRGB/OpenRGB (etiqueta `release_1.1`) |
+| Qt 6.8.3 | `Qt6Core.dll`, `Qt6Core5Compat.dll`, `Qt6Gui.dll`, `Qt6OpenGL.dll`, `Qt6Widgets.dll`, `platforms/`, `styles/`, `imageformats/` | LGPL-3.0 (`licenses/lgpl-3.0.txt`, `licenses/gpl-3.0.txt`) | https://download.qt.io/archive/qt/ |
 | libusb | `libusb-1.0.dll` | LGPL-2.1 (`licenses/lgpl-2.1.txt`) | https://github.com/libusb/libusb |
-| hidapi | `hidapi.dll` | BSD-3-Clause (una de sus tres licencias a elección) | https://github.com/libusb/hidapi |
+| hidapi-hotplug 0.15.0 | `hidapi-hotplug.dll` | BSD-3-Clause (una de sus tres licencias a elección) | https://codeberg.org/OpenRGB/hidapi-hotplug |
 | PawnIO (biblioteca) | `PawnIOLib.dll` | GPL-2.0 o posterior, con excepción de enlace (`licenses/gpl-2.0.txt`) | https://github.com/namazso/PawnIO |
 | PawnIO (módulos) | `*.bin` | LGPL-2.1 (`licenses/lgpl-2.1.txt`) | https://github.com/namazso/PawnIO.Modules |
 

@@ -2,6 +2,7 @@
 //! Solo lee ese archivo; nunca lo modifica. Los ids de 3.x (`openrgb:N`) eran posiciones y no
 //! sirven: se empareja por ubicación de hardware y, si no hay ubicación, por nombre.
 
+use crate::devices::stable_location;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -103,7 +104,7 @@ pub fn map(json: &Value, known: &[Known]) -> Vec<LegacyItem> {
         let name = e.get("DeviceName").and_then(Value::as_str).unwrap_or_default();
         let location = e.get("HardwareLocation").and_then(Value::as_str).filter(|l| !l.is_empty());
         let found = match location {
-            Some(l) => known.iter().find(|k| k.location == l),
+            Some(l) => known.iter().find(|k| stable_location(k.location) == stable_location(l)),
             None => known.iter().find(|k| k.name == name),
         };
         let Some(k) = found else { continue };

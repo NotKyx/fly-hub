@@ -21,6 +21,8 @@ if (!existsSync(join(src, 'OpenRGB.exe'))) {
 
 // Solo binarios del programa: nunca la configuración ni los registros del usuario.
 const allowed = /\.(exe|dll|bin)$/i;
+// Qt 6 los usa solo para dibujar ventanas con Direct3D 12; aquí el motor corre sin ventana.
+const skipped = new Set(['dxcompiler.dll', 'dxil.dll']);
 const allowedDirs = new Set(['platforms', 'styles', 'imageformats']);
 const dest = join(root, 'src-tauri', 'engine', 'OpenRGB');
 rmSync(dest, { recursive: true, force: true });
@@ -33,7 +35,7 @@ for (const name of readdirSync(src)) {
     if (!allowedDirs.has(name.toLowerCase())) continue;
     cpSync(from, join(dest, name), { recursive: true, filter: (p) => statSync(p).isDirectory() || allowed.test(p) });
     count += readdirSync(from).length;
-  } else if (allowed.test(name)) {
+  } else if (allowed.test(name) && !skipped.has(name.toLowerCase())) {
     cpSync(from, join(dest, name));
     count += 1;
   }

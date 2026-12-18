@@ -15,7 +15,9 @@ const OTHER: u32 = 4;
 const BOARD: u32 = 5;
 
 fn fixtures() -> Vec<Controller> {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/controllers");
+    // FLYHUB_FIXTURES permite pasar las mismas pruebas sobre una lectura de otra versión del motor.
+    let dir = std::env::var_os("FLYHUB_FIXTURES").map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/controllers"));
     let version: u32 = std::fs::read_to_string(dir.join("version.txt")).unwrap().trim().parse().unwrap();
     (0..6)
         .map(|i| parse_controller(&std::fs::read(dir.join(format!("controller_{i}.bin"))).unwrap(), version).unwrap())
@@ -55,6 +57,38 @@ fn real_snapshot_is_complete() {
     let summary: Vec<_> = list.iter().map(|d| (d.kind.to_string(), d.writable)).collect();
     assert_eq!(summary, [("ram", true), ("ram", true), ("ram", true), ("gpu", true), ("other", false), ("board", true)].map(|(k, w)| (k.to_string(), w)).to_vec());
     assert!(fixtures().iter().all(|c| c.serial.is_empty()), "los datos de prueba no llevan número de serie");
+}
+
+/// Lo guardado con el motor anterior debe seguir encontrando a cada memoria.
+#[test]
+fn saved_settings_survive_the_engine_update() {
+    let rename = |from: &str, to: &str| {
+        let mut list = fixtures();
+        list.iter_mut().for_each(|c| c.location = c.location.replace(from, to));
+        list
+    };
+    let old = rename("I2C: PawnIO SMBus i801 0,", "I2C: i801,");
+    let new = rename("I2C: i801,", "I2C: PawnIO SMBus i801 0,");
+    assert_ne!(old[0].location, new[0].location);
+    let ids = |list: &[Controller]| devices::build(list).into_iter().map(|d| d.id).collect::<Vec<_>>();
+    assert!(ids(&new)[0].starts_with("orgb:I2C: i801, address 0x59|"));
+    assert_eq!(ids(&old), ids(&new));
+}
+
+#[test]
+fn same_address_on_two_buses_stays_separate() {
+    let ram = fixtures().swap_remove(ENE_1 as usize);
+    let on = |bus: u32| {
+        let mut c = ram.clone();
+        c.location = format!("I2C: PawnIO SMBus piix4_{bus} {bus}, address 0x72");
+        c
+    };
+    let ids = |list: &[Controller]| devices::build(list).into_iter().map(|d| d.id).collect::<Vec<_>>();
+    let (a, b) = (ids(&[on(0), on(1)]), ids(&[on(1), on(0)]));
+    assert_eq!(a[0], "orgb:I2C: piix4, address 0x72|ENE DRAM");
+    assert_ne!(a[0], a[1]);
+    assert_eq!((&a[0], &a[1]), (&b[1], &b[0]), "no depende del orden");
+    assert_eq!(ids(&[on(1)]), [a[0].clone()], "solo en el segundo bus: conserva lo guardado");
 }
 
 #[test]
@@ -118,7 +152,8 @@ fn flash_memory_rules_on_real_devices() {
 fn gigabyte_color_cycle_value_is_corrected() {
     let c = &fixtures()[GPU as usize];
     let cc = c.modes.iter().find(|m| m.name == "Color Cycle").unwrap();
-    assert_eq!(cc.value, 0x110, "el controlador real reporta el valor erróneo que 3.13 corregía");
+    // Hasta OpenRGB 1.0rc3.1 el controlador reportaba un valor erróneo; la 1.1 ya trae el bueno.
+    assert!([0x110, 0x10].contains(&cc.value));
 }
 
 #[test]
