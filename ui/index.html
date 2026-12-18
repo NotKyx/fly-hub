@@ -125,7 +125,9 @@
         <ul class="scan-list" id="scan-list"></ul>
         <p class="wiz-error" id="scan-error" role="alert" hidden></p>
         <div class="wiz-actions" id="scan-actions" hidden>
+          <button class="ghost" id="scan-skip" hidden>Continuar sin PawnIO</button>
           <button class="primary" id="scan-retry">Buscar de nuevo</button>
+          <button class="primary" id="scan-pawnio" hidden>Instalar PawnIO</button>
         </div>
       </div>
 
@@ -180,6 +182,24 @@
     </div>
   </section>
 
+  <div class="update-scrim" id="pawnio-scrim" hidden></div>
+  <section class="update-card panel" id="pawnio-card" role="dialog" aria-modal="true" aria-labelledby="paw-title" data-stage="ready" hidden>
+    <button class="win-btn upd-close" id="paw-close" aria-label="Cerrar"><svg><use href="#i-close"/></svg></button>
+    <h2 id="paw-title">Instalar PawnIO</h2>
+    <div class="paw-text" id="paw-text">
+      <p>PawnIO es el controlador que permite ver y cambiar las luces de la memoria RAM y de algunas placas. Es gratis y lo hace otro autor, no Fly Labs.</p>
+      <p>Fly Hub lo descarga de su publicación oficial, revisa que sea el archivo correcto y abre su instalador. Ahí aceptas sus condiciones.</p>
+    </div>
+    <div class="upd-progress" aria-live="polite">
+      <div class="upd-bar"><i id="paw-fill"></i></div>
+      <p class="upd-status" id="paw-status"></p>
+    </div>
+    <div class="upd-actions">
+      <button class="ghost" id="paw-later">Ahora no</button>
+      <button class="primary" id="paw-go">Descargar e instalar</button>
+    </div>
+  </section>
+
   <div class="drawer-scrim" id="drawer-scrim" hidden></div>
   <aside class="drawer panel" id="settings" aria-labelledby="settings-title" hidden>
     <div class="drawer-head">
@@ -208,6 +228,7 @@
       <section class="set-group">
         <h3>Diagnóstico</h3>
         <dl class="diag" id="diag"></dl>
+        <button class="ghost" id="set-pawnio" hidden>Instalar PawnIO</button>
         <button class="ghost" id="rescan"><svg><use href="#i-sync"/></svg><span>Buscar componentes de nuevo</span></button>
       </section>
       <p class="set-foot">Fly Hub funciona solo en este PC: no usa la nube y no escribe firmware. OpenRGB (GPL-2.0) se incluye como motor; ver THIRD_PARTY_NOTICES.md en la carpeta de instalación.</p>

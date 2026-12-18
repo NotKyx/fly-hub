@@ -1,6 +1,6 @@
 [package]
 name = "flyhub"
-version = "4.2.6"
+version = "4.2.7"
 description = "Fly Hub: iluminación RGB unificada para Windows"
 authors = ["Fly Labs"]
 edition = "2021"
@@ -20,9 +20,13 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri-plugin-updater = "2"
 libloading = "0.9"
+# Las mismas bibliotecas y opciones que ya usa tauri-plugin-updater.
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
+sha2 = "0.11"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_SystemInformation", "Win32_System_Threading"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_Threading"] }
 
 [profile.release]
 codegen-units = 1

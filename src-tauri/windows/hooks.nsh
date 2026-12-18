@@ -95,4 +95,7 @@
   nsExec::Exec '"$SYSDIR\schtasks.exe" /Delete /TN "Fly Hub" /F'
   Pop $1
   !insertmacro FLYHUB_STOP_OWN_ENGINE
+  ; Instalador de PawnIO que pudo quedar de un intento interrumpido. PawnIO no se desinstala:
+  ; otros programas pueden estar usándolo.
+  RMDir /r "$INSTDIR\pawnio-setup"
 !macroend

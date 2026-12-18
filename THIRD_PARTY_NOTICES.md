@@ -25,4 +25,4 @@ El instalador incluye el motor **OpenRGB** como un programa aparte, sin modifica
 
 ## No incluidos
 
-**El controlador PawnIO no se incluye.** OpenRGB lo usa para leer la memoria RAM y algunas placas, y se instala aparte desde https://pawnio.eu. Fly Hub avisa si falta.
+**El controlador PawnIO no se incluye.** OpenRGB lo usa para leer la memoria RAM y algunas placas, y se instala aparte. Si falta, y solo cuando la persona lo pide, Fly Hub descarga el instalador oficial sin modificar desde https://github.com/namazso/PawnIO.Setup/releases y lo abre para que acepte sus condiciones. Fly Labs no tiene relación con PawnIO ni con su autor. Más información en https://pawnio.eu.

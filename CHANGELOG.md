@@ -2,6 +2,11 @@
 
 Fly Hub está en pruebas y mejora constante. Aquí se anota lo que cambia en cada versión.
 
+## 4.2.7
+
+- Si falta PawnIO, Fly Hub ofrece instalarlo con un botón: lo descarga de su publicación oficial, comprueba el archivo y abre su instalador. Al terminar, busca los componentes de nuevo sin tener que reiniciar Fly Hub.
+- Ajustes muestra qué versión de PawnIO está instalada y avisa si es anterior a la que probamos.
+
 ## 4.2.6 · 18 de diciembre de 2026
 
 - Al encender el PC o abrir Fly Hub, las versiones nuevas se instalan solas. Se puede desactivar en Ajustes.

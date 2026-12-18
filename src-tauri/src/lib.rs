@@ -4,6 +4,7 @@ pub mod devices;
 pub mod engine;
 pub mod legacy;
 pub mod openrgb;
+pub mod pawnio;
 pub mod settings;
 pub mod zones;
 
@@ -357,11 +358,58 @@ fn legacy_app_settings() -> Option<Value> {
 /// Lo que la interfaz necesita para avisar de problemas del equipo.
 #[tauri::command(async)]
 fn environment_info() -> Value {
+    let version = pawnio::installed_version();
+    let outdated = version.as_deref().is_some_and(pawnio::is_older);
     json!({
         "elevated": engine::is_elevated(),
         "pawnio": engine::pawnio_installed(),
+        "pawnioVersion": version,
+        "pawnioTested": outdated.then_some(pawnio::VERSION),
         "version": env!("CARGO_PKG_VERSION"),
     })
+}
+
+/// Descarga PawnIO de su publicación oficial, lo comprueba y abre su instalador. Solo a pedido de
+/// la persona. Si queda instalado, el motor se cierra para que la próxima búsqueda vea la RAM.
+#[tauri::command]
+async fn install_pawnio(app: AppHandle) -> Result<Value, String> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static BUSY: AtomicBool = AtomicBool::new(false);
+    struct Free;
+    impl Drop for Free {
+        fn drop(&mut self) {
+            BUSY.store(false, Ordering::SeqCst);
+        }
+    }
+    if BUSY.swap(true, Ordering::SeqCst) {
+        return Err("El instalador de PawnIO ya está abierto.".into());
+    }
+    let free = Free;
+    let last_pct = std::sync::atomic::AtomicU64::new(u64::MAX);
+    let bytes = pawnio::download(|downloaded, total| {
+        let pct = downloaded * 100 / total;
+        if last_pct.swap(pct, Ordering::Relaxed) != pct {
+            let _ = app.emit("pawnio-progress", json!({ "stage": "download", "downloaded": downloaded, "total": total }));
+        }
+    })
+    .await?;
+    let _ = app.emit("pawnio-progress", json!({ "stage": "install" }));
+    tauri::async_runtime::spawn_blocking(move || {
+        let _free = free;
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let setup = pawnio::Setup::prepare(exe.parent().unwrap_or(&exe), &bytes)?;
+        let restart = setup.run()?;
+        let installed = engine::pawnio_installed();
+        if installed {
+            if let Ok(mut core) = app.state::<AppState>().0.lock() {
+                core.animator = None;
+                core.engine = None;
+            }
+        }
+        Ok(json!({ "installed": installed, "restart": restart }))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 fn is_boot() -> bool {
@@ -502,7 +550,7 @@ pub fn run() {
         .manage(PendingUpdate(Mutex::new(None)))
         .invoke_handler(tauri::generate_handler![
             scan_devices, apply_plan, load_settings, save_settings,
-            check_update, install_update, legacy_import, environment_info,
+            check_update, install_update, install_pawnio, legacy_import, environment_info,
             boot_mode, boot_finish, window_minimize, window_hide, window_show, window_visible,
             set_tray_mode, start_with_windows, set_start_with_windows, legacy_app_settings
         ])

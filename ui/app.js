@@ -817,11 +817,12 @@ async function renderSettings() {
   const rows = [
     ['Versión', `Fly Hub ${env.version || '—'}`],
     ['Permisos de administrador', env.elevated ? 'Sí' : 'No: la RAM puede no aparecer'],
-    ['PawnIO (acceso a RAM y placa)', env.pawnio ? 'Instalado' : 'Falta: instálalo desde pawnio.eu'],
+    ['PawnIO (acceso a RAM y placa)', pawnioText(env)],
     ['Motor', $('#engine-status').textContent],
     ...devices.map((d) => [d.name, !d.writable ? 'Solo lectura' : [d.zoneStudio ? 'Por zonas' : null, d.animatable ? 'Animable' : 'Sin animaciones (guarda en su memoria)'].filter(Boolean).join(' · ')]),
   ];
   $('#diag').replaceChildren(...rows.flatMap(([k, v]) => [el('dt', {}, k), el('dd', {}, v)]));
+  $('#set-pawnio').hidden = env.pawnio !== false;
 }
 function wireSettings() {
   $('#open-settings').addEventListener('click', openSettings);
@@ -853,6 +854,11 @@ function wireSettings() {
     catch (err) { toast(errText(err)); }
     finally { btn.disabled = false; renderSettings(); }
   });
+}
+function pawnioText(env) {
+  if (!env.pawnio) return 'Falta';
+  if (env.pawnioTested) return `${env.pawnioVersion} · probamos Fly Hub con la ${env.pawnioTested}`;
+  return env.pawnioVersion ? `Instalado · ${env.pawnioVersion}` : 'Instalado';
 }
 function updateCloseLabel() {
   const b = $('#win-close');
@@ -920,20 +926,33 @@ async function runWizard() {
   $('#scan-error').hidden = true;
   $('#scan-actions').hidden = true;
   $('#scan-retry').onclick = runWizard;
+  $('#scan-retry').hidden = false;
+  $('#scan-skip').hidden = true;
+  $('#scan-pawnio').hidden = true;
   try {
     devices = await api.scan((d) => list.append(scanRow(d, d.writable ? 'Listo' : 'Solo lectura', d.writable ? '' : 'ro')));
   } catch (e) {
     devices = [];
     return wizardProblem(errText(e));
   }
-  if (!devices.length) {
-    const env = await api.environment().catch(() => ({ elevated: true, pawnio: true }));
-    return wizardProblem(!env.elevated
-      ? 'No se encontró ningún componente. Fly Hub necesita permisos de administrador para ver la memoria RAM: ciérralo y ábrelo desde su acceso directo.'
-      : 'No se encontró ningún componente con luces compatible. Revisa que el PC tenga RGB y que PawnIO esté instalado (pawnio.eu), y vuelve a buscar.');
+  const env = await api.environment().catch(() => ({ elevated: true, pawnio: true }));
+  if (!devices.length && !env.elevated) return wizardProblem('No se encontró ningún componente. Fly Hub necesita permisos de administrador para ver la memoria RAM: ciérralo y ábrelo desde su acceso directo.');
+  if (!env.pawnio) {
+    wizardProblem(devices.length
+      ? 'Falta PawnIO, el controlador que permite ver la memoria RAM y algunas placas. Si tu RAM tiene luces, instálalo para que aparezca aquí.'
+      : 'No se encontró ningún componente con luces. Falta PawnIO, el controlador que permite ver la memoria RAM y algunas placas: instálalo para buscar de nuevo.');
+    $('#scan-pawnio').hidden = false;
+    $('#scan-retry').hidden = true;
+    $('#scan-skip').hidden = !devices.length;
+    $('#scan-skip').onclick = wizardNext;
+    return;
   }
+  if (!devices.length) return wizardProblem('No se encontró ningún componente con luces compatible. Revisa que el PC tenga RGB y vuelve a buscar.');
+  setTimeout(wizardNext, 700);
+}
+async function wizardNext() {
   const legacy = await api.legacyImport().catch(() => []);
-  setTimeout(() => (legacy.length ? wizardImport(legacy) : wizardStyle()), 700);
+  if (legacy.length) wizardImport(legacy); else wizardStyle();
 }
 function wizardProblem(text) {
   $('#scan-error').textContent = text;
@@ -1013,9 +1032,10 @@ async function showEnvironment() {
   if (!env) return;
   const problems = [];
   if (!env.elevated) problems.push('Fly Hub no tiene permisos de administrador, así que la memoria RAM puede no aparecer. Ábrelo desde su acceso directo.');
-  if (!env.pawnio) problems.push('Falta PawnIO, el controlador que permite ver la RAM y algunas placas. Instálalo desde pawnio.eu y vuelve a abrir Fly Hub.');
+  if (!env.pawnio) problems.push('Falta PawnIO, el controlador que permite ver la RAM y algunas placas.');
   note.textContent = problems.length ? problems.join(' ') : `Fly Hub ${env.version}`;
   note.dataset.tone = problems.length ? 'warn' : '';
+  if (!env.pawnio) note.append(el('button', { class: 'ghost small', onclick: openPawnio }, 'Instalar PawnIO'));
 }
 // Quien importó antes de que existieran las zonas: ofrece traer ahora los efectos por zona.
 async function offerZoneImport() {
@@ -1050,6 +1070,70 @@ async function offerNativeImport() {
     selectPart(items[0].deviceId, null);
   });
 }
+// ---------- PawnIO ----------
+// Solo se descarga cuando la persona lo pide. El instalador es el oficial del autor, con sus avisos.
+const PAW_TITLES = { ready: 'Instalar PawnIO', download: 'Descargando PawnIO', install: 'Termina en el instalador de PawnIO', error: 'PawnIO no quedó instalado' };
+let pawnioFrom = null;
+function pawStage(stage, status = '') {
+  $('#pawnio-card').dataset.stage = stage;
+  $('#paw-title').textContent = PAW_TITLES[stage];
+  $('#paw-status').textContent = status;
+}
+function openPawnio() {
+  pawnioFrom = document.activeElement;
+  pawStage('ready');
+  $('#paw-go').textContent = 'Descargar e instalar';
+  ['#pawnio-card', '#pawnio-scrim'].forEach((q) => { $(q).classList.remove('closing'); $(q).hidden = false; });
+  requestAnimationFrame(() => $('#paw-go').focus());
+}
+function closePawnio() {
+  if (['download', 'install'].includes($('#pawnio-card').dataset.stage)) return;
+  closeAnimated($('#pawnio-card'), $('#pawnio-scrim'));
+  if (pawnioFrom && pawnioFrom.isConnected) pawnioFrom.focus();
+}
+async function runPawnio() {
+  $('#paw-fill').style.transform = 'scaleX(0)';
+  pawStage('download', 'Preparando la descarga…');
+  let result;
+  try { result = await api.installPawnio(); }
+  catch (e) {
+    $('#paw-go').textContent = 'Reintentar';
+    return pawStage('error', errText(e));
+  }
+  if (!result.installed) {
+    $('#paw-go').textContent = 'Intentar de nuevo';
+    return pawStage('error', 'Se cerró el instalador sin terminar. Puedes intentarlo cuando quieras.');
+  }
+  $('#pawnio-card').dataset.stage = 'done';
+  closePawnio();
+  toast(result.restart ? 'PawnIO quedó instalado. Reinicia el PC para terminar.' : 'PawnIO quedó instalado. Buscando componentes…');
+  if (!$('#wizard').hidden) return runWizard();
+  // El motor se abre de nuevo, ya con PawnIO, y se retoma lo que estaba puesto.
+  try {
+    devices = await api.scan(() => {});
+    renderAll();
+    const plan = buildPlan();
+    if (plan.items.length) await api.apply(plan);
+    if (!result.restart) toast(`PawnIO quedó instalado. ${devices.length} componentes encontrados.`);
+  } catch (e) { toast(errText(e)); }
+  showEnvironment();
+  if (!$('#settings').hidden) renderSettings();
+}
+function wirePawnio() {
+  $('#paw-go').addEventListener('click', runPawnio);
+  ['#paw-later', '#paw-close', '#pawnio-scrim'].forEach((q) => $(q).addEventListener('click', closePawnio));
+  ['#set-pawnio', '#scan-pawnio'].forEach((q) => $(q).addEventListener('click', openPawnio));
+  // Va antes que el Escape de Ajustes: si esta ventana está encima, solo se cierra ella.
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#pawnio-card').hidden) { e.stopImmediatePropagation(); closePawnio(); } });
+  api.onPawnioProgress((p) => {
+    if (p.stage === 'download') {
+      $('#paw-fill').style.transform = `scaleX(${p.downloaded / p.total})`;
+      pawStage('download', `Descargando… ${mb(p.downloaded)} de ${mb(p.total)} MB`);
+    } else if (p.stage === 'install') {
+      pawStage('install', 'Pulsa instalar en la ventana de PawnIO y acepta sus condiciones. Fly Hub sigue solo cuando la cierres.');
+    }
+  });
+}
 // ---------- Actualizaciones ----------
 // El botón de la barra abre una ventana con la versión nueva y sus notas. Al actualizar se ve
 // la descarga real, luego la instalación (Fly Hub se cierra y vuelve a abrirse solo).
@@ -1057,7 +1141,7 @@ let pendingUpdate = null;
 let lastCheck = 0;
 const CHECK_EVERY = 15 * 60e3;
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
-const updating = () => !$('#update-card').hidden;
+const updating = () => !$('#update-card').hidden || !$('#pawnio-card').hidden;
 // Busca una versión nueva y muestra el botón. Devuelve false si no se pudo revisar (sin conexión).
 async function checkUpdates({ hidden = false } = {}) {
   if (updating()) return true;
@@ -1143,7 +1227,7 @@ async function runUpdate() {
 // Con una ventana abierta (Ajustes o Actualización), Tab recorre solo sus controles.
 function trapFocus(e) {
   if (e.key !== 'Tab') return;
-  const box = ['#update-card', '#settings'].map((q) => $(q)).find((n) => !n.hidden && !n.classList.contains('closing'));
+  const box = ['#pawnio-card', '#update-card', '#settings'].map((q) => $(q)).find((n) => !n.hidden && !n.classList.contains('closing'));
   if (!box) return;
   const items = [...box.querySelectorAll('button,[href],input,select,textarea,[tabindex]:not([tabindex="-1"])')]
     .filter((n) => !n.disabled && n.offsetParent !== null);
@@ -1186,6 +1270,7 @@ function wire() {
     $('#loader-text').textContent = text;
     $('.title-chip').dataset.state = state;
   });
+  wirePawnio();
   wireSettings();
   wireUpdates();
   api.onVisible(setShown);

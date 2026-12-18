@@ -18,6 +18,7 @@ El núcleo está en Rust, la interfaz en HTML, CSS y JavaScript sin frameworks, 
 Archivos principales del núcleo:
 
 - `engine.rs`: abre OpenRGB en un puerto libre de `127.0.0.1` y lo cierra cuando ya no hace falta.
+- `pawnio.rs`: descarga, comprueba y abre el instalador oficial de PawnIO.
 - `openrgb/`: cliente del protocolo de OpenRGB y servidor simulado.
 - `devices.rs`: lista de componentes y decisión de cuáles aceptan cambios.
 - `apply.rs`, `zones.rs`, `asrock.rs`: efectos, animaciones, zonas y particularidades de cada marca.
@@ -50,6 +51,20 @@ cargo test --manifest-path src-tauri/Cargo.toml
 ```
 
 Nunca tocan hardware real: usan el servidor simulado y muestras anónimas de controladores.
+
+La descarga de PawnIO usa internet, así que se prueba aparte (comprueba el archivo, no abre el instalador):
+
+```bash
+cargo test --manifest-path src-tauri/Cargo.toml --lib -- --ignored
+```
+
+En la vista de la interfaz, `?pawnio=falta`, `?pawnio=cancela` y `?pawnio=error` muestran cada caso.
+
+## PawnIO
+
+No se incluye en el instalador: [su autor indica](https://github.com/namazso/PawnIO.Modules/issues/165) que no se puede distribuir combinado con OpenRGB. `src-tauri/src/pawnio.rs` lo descarga cuando la persona lo pide y abre el instalador oficial sin modo silencioso.
+
+Para pasar a una versión nueva, pruébala con OpenRGB y cambia en ese archivo la versión, la dirección, el tamaño y la huella SHA-256.
 
 ## App completa con motor simulado
 

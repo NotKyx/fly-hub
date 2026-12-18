@@ -403,6 +403,11 @@ details.advanced[open] summary svg{transform:rotate(180deg)}
 .update-card[data-stage=error] .upd-status{color:var(--danger)}
 .update-card[data-stage=error] .upd-notes{display:none}
 .update-pill{position:relative;transition:transform .16s var(--ease)}
+#pawnio-card{gap:12px}
+.paw-text{display:grid;gap:10px;font-size:14px;line-height:1.55;color:var(--muted);text-wrap:pretty}
+.paw-text p{margin:0}
+#pawnio-card:not([data-stage=ready]) .paw-text,#pawnio-card[data-stage=done] .upd-actions,#pawnio-card[data-stage=done] .upd-close{display:none}
+.foot-note .ghost{display:flex;margin-top:10px}
 .update-pill::after{content:"";position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none;animation:pillShine 2.4s 1s ease-in-out 3}
 @keyframes pillShine{50%{opacity:.22}}
 .update-pill:active{transform:scale(.97)}

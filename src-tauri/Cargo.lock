@@ -944,11 +944,14 @@ dependencies = [
 
 [[package]]
 name = "flyhub"
-version = "4.2.6"
+version = "4.2.7"
 dependencies = [
  "libloading",
+ "reqwest",
+ "rustls",
  "serde",
  "serde_json",
+ "sha2",
  "tauri",
  "tauri-build",
  "tauri-plugin-single-instance",

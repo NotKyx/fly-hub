@@ -53,7 +53,7 @@ Dentro de una misma marca hay modelos muy distintos, así que alguno puede no re
 
 1. Descarga `FlyHub-<versión>-Setup.exe` desde la [última versión](https://github.com/NotKyx/fly-hub/releases/latest).
 2. Ejecútalo y sigue los pasos. Si tienes Fly Hub 3, lo reemplaza y te ofrece importar tus colores.
-3. Para la memoria RAM y algunas placas, instala también [PawnIO](https://pawnio.eu). Fly Hub te avisa si falta.
+3. Para la memoria RAM y algunas placas hace falta [PawnIO](https://pawnio.eu). Si no lo tienes, Fly Hub muestra el botón **Instalar PawnIO**, que lo descarga de su publicación oficial y abre su instalador.
 
 **Requisitos:** Windows 10 u 11 de 64 bits y permisos de administrador.
 
@@ -80,13 +80,13 @@ Windows los exige para llegar a la iluminación de la memoria RAM y de algunas p
 <details>
 <summary><b>¿Envía datos a internet?</b></summary>
 
-No hay cuentas, nube ni telemetría. La única conexión es a GitHub, para revisar si existe una versión nueva. Tu configuración se guarda en tu PC, en `%APPDATA%\FlyHub`.
+No hay cuentas, nube ni telemetría. Solo se conecta a GitHub: para buscar y descargar versiones nuevas, y para descargar PawnIO si tú lo pides. Tu configuración se guarda en tu PC, en `%APPDATA%\FlyHub`.
 </details>
 
 <details>
 <summary><b>¿Mi memoria RAM no aparece?</b></summary>
 
-Revisa que PawnIO esté instalado y que no haya otro programa RGB abierto. Después pulsa **Ajustes → Buscar componentes de nuevo**.
+Abre **Ajustes** y revisa en **Diagnóstico** que PawnIO esté instalado; si falta, ahí mismo está el botón para instalarlo. Comprueba también que no haya otro programa RGB abierto. Después pulsa **Ajustes → Buscar componentes de nuevo**.
 </details>
 
 <details>

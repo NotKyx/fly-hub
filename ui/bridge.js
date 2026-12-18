@@ -21,6 +21,8 @@
     checkUpdate: (hidden = false) => invoke('check_update', { hidden }),
     installUpdate: () => invoke('install_update'),
     onUpdateProgress: (cb) => listen('update-progress', cb),
+    installPawnio: () => invoke('install_pawnio'),
+    onPawnioProgress: (cb) => listen('pawnio-progress', cb),
     legacyImport: () => invoke('legacy_import'),
     environment: () => invoke('environment_info'),
     bootMode: () => invoke('boot_mode'),
@@ -54,6 +56,10 @@
   let engineCb = () => {};
   let updateCb = null;
   let demoStart = true;
+  // ?pawnio=falta, ?pawnio=cancela o ?pawnio=error: para revisar la instalación de PawnIO.
+  const demoPawnio = new URLSearchParams(location.search).get('pawnio');
+  let pawnioReady = !demoPawnio;
+  let pawnioCb = () => {};
 
   const demo = {
     demo: true,
@@ -96,7 +102,17 @@
         ] },
       { deviceId: 'demo:corsair', name: 'Memoria Corsair', supported: true, effect: 'native', color: '#FFFFFF', brightness: 100, speed: 100, note: '', native: { mode: 'Rain', colors: ['#FFFFFF', '#FF0000'], direction: 3 } },
     ],
-    environment: async () => ({ elevated: true, pawnio: true, version: '4.2.6' }),
+    environment: async () => ({ elevated: true, pawnio: pawnioReady, pawnioVersion: pawnioReady ? '2.2.0' : null, version: '4.2.7' }),
+    installPawnio: async () => {
+      const total = 3_410_960;
+      for (let i = 1; i <= 10; i++) { pawnioCb({ stage: 'download', downloaded: total * i / 10, total }); await wait(120); }
+      if (demoPawnio === 'error') throw 'No se pudo descargar PawnIO. Revisa tu conexión a internet y vuelve a intentarlo.';
+      pawnioCb({ stage: 'install' });
+      await wait(2000);
+      pawnioReady = demoPawnio !== 'cancela';
+      return { installed: pawnioReady, restart: false };
+    },
+    onPawnioProgress: async (cb) => { pawnioCb = cb; return () => {}; },
     bootMode: async () => false,
     bootFinish: async () => {},
     minimize: async () => {},
