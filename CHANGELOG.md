@@ -2,7 +2,12 @@
 
 Fly Hub está en pruebas y mejora constante. Aquí se anota lo que cambia en cada versión.
 
-## 4.2.8
+## Próxima versión
+
+- Ajustes ya no muestra la palabra «null» junto a tus colores favoritos.
+- Los nombres largos de componentes ya no se montan sobre su estado en ventanas pequeñas.
+
+## 4.2.8 · 18 de diciembre de 2026
 
 - Motor de luces actualizado a OpenRGB 1.1, con mejoras para memorias XPG y tarjetas gráficas Gigabyte.
 - Tus colores y efectos guardados se conservan, aunque el motor nuevo nombre distinto la conexión de la memoria.

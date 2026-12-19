@@ -812,7 +812,7 @@ async function renderSettings() {
   const favs = settings.favorites || [];
   $('#fav-list').replaceChildren(...favs.map((f) => el('span', { class: 'fav' }, el('i', { style: `--c:${f}` }), f,
     el('button', { 'aria-label': `Quitar ${f}`, title: 'Quitar', onclick: () => { settings.favorites = favs.filter((x) => x !== f); saveSettings(); renderSettings(); renderAll(); } }, icon('trash')))),
-    favs.length ? null : el('p', { class: 'set-lead' }, 'Aún no tienes favoritos. Usa el botón + junto a los colores para guardar uno.'));
+    ...(favs.length ? [] : [el('p', { class: 'set-lead' }, 'Aún no tienes favoritos. Usa el botón + junto a los colores para guardar uno.')]));
   const env = await api.environment().catch(() => ({}));
   const rows = [
     ['Versión', `Fly Hub ${env.version || '—'}`],
