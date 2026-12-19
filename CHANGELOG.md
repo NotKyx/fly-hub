@@ -2,7 +2,7 @@
 
 Fly Hub está en pruebas y mejora constante. Aquí se anota lo que cambia en cada versión.
 
-## Próxima versión
+## 4.3.0 · 19 de diciembre de 2026
 
 - Más marcas: los componentes USB sin validar (ventiladores, placas ASUS, Cooler Master y otros) se pueden probar con tres colores y activar con un color fijo. Fly Hub nunca pide guardar nada en su memoria.
 - Informe de compatibilidad sin números de serie, para copiar y enviar solo si quieres.
