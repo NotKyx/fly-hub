@@ -12,6 +12,8 @@ pub const MAGIC: &[u8; 4] = b"ORGB";
 pub const REQUEST_CONTROLLER_COUNT: u32 = 0;
 pub const REQUEST_CONTROLLER_DATA: u32 = 1;
 pub const REQUEST_PROTOCOL_VERSION: u32 = 40;
+/// OpenRGB lo manda sin que se le pida cuando se conecta o se quita un componente.
+pub const DEVICE_LIST_UPDATED: u32 = 100;
 pub const RESIZE_ZONE: u32 = 1000;
 pub const UPDATE_LEDS: u32 = 1050;
 pub const SET_CUSTOM_MODE: u32 = 1100;
@@ -23,6 +25,8 @@ const MAX_PAYLOAD: u32 = 16 * 1024 * 1024;
 pub struct Client {
     stream: TcpStream,
     version: u32,
+    /// Llegó un aviso de que la lista cambió: los índices anteriores ya no sirven.
+    moved: bool,
 }
 
 impl Client {
@@ -35,7 +39,7 @@ impl Client {
         stream.set_read_timeout(Some(Duration::from_secs(8)))?;
         stream.set_write_timeout(Some(Duration::from_secs(4)))?;
         stream.set_nodelay(true)?;
-        let mut client = Client { stream, version: 0 };
+        let mut client = Client { stream, version: 0, moved: false };
         client.send(0, REQUEST_PROTOCOL_VERSION, &SUPPORTED_PROTOCOL_VERSION.to_le_bytes())?;
         let payload = client.receive(REQUEST_PROTOCOL_VERSION)?;
         let server = read_u32(&payload, 0)?;
@@ -57,6 +61,39 @@ impl Client {
         self.send(index, REQUEST_CONTROLLER_DATA, &self.version.to_le_bytes())?;
         let payload = self.receive(REQUEST_CONTROLLER_DATA)?;
         parse_controller(&payload, self.version)
+    }
+
+    /// Todos los componentes, en el orden actual del motor. Si la lista cambia a mitad de la lectura, empieza de nuevo.
+    pub fn controllers(&mut self) -> Result<Vec<Controller>, OrgbError> {
+        for _ in 0..5 {
+            self.list_changed()?;
+            let count = self.controller_count()?;
+            let list = (0..count).map(|i| self.controller(i)).collect::<Result<Vec<_>, _>>()?;
+            if !self.list_changed()? {
+                return Ok(list);
+            }
+        }
+        Err(OrgbError::Protocol("Los componentes siguen cambiando. Espera unos segundos y vuelve a intentar.".into()))
+    }
+
+    /// ¿Avisó el motor que la lista cambió desde la última consulta? No espera.
+    pub fn list_changed(&mut self) -> Result<bool, OrgbError> {
+        let mut header = [0u8; 16];
+        loop {
+            self.stream.set_nonblocking(true)?;
+            let got = self.stream.peek(&mut header);
+            self.stream.set_nonblocking(false)?;
+            match got {
+                Ok(0) => return Err(OrgbError::Protocol("El motor cerró la conexión.".into())),
+                Ok(16) => {
+                    self.read_packet()?;
+                }
+                Ok(_) => break,
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+                Err(e) => return Err(e.into()),
+            }
+        }
+        Ok(std::mem::take(&mut self.moved))
     }
 
     pub fn set_custom_mode(&mut self, device: u32) -> Result<(), OrgbError> {
@@ -97,15 +134,25 @@ impl Client {
     }
 
     fn receive(&mut self, expected: u32) -> Result<Vec<u8>, OrgbError> {
+        loop {
+            let (packet, payload) = self.read_packet()?;
+            if packet == expected {
+                return Ok(payload);
+            }
+            if packet != DEVICE_LIST_UPDATED {
+                return Err(OrgbError::Protocol(format!("Tipo de paquete inesperado: {packet}.")));
+            }
+        }
+    }
+
+    fn read_packet(&mut self) -> Result<(u32, Vec<u8>), OrgbError> {
         let mut header = [0u8; 16];
         self.stream.read_exact(&mut header)?;
         let (packet, size) = decode_header(&header)?;
-        if packet != expected {
-            return Err(OrgbError::Protocol(format!("Tipo de paquete inesperado: {packet}.")));
-        }
         let mut payload = vec![0u8; size as usize];
         self.stream.read_exact(&mut payload)?;
-        Ok(payload)
+        self.moved |= packet == DEVICE_LIST_UPDATED;
+        Ok((packet, payload))
     }
 }
 

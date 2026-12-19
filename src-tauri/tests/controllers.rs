@@ -374,3 +374,44 @@ fn channels_the_engine_ignores_are_reported() {
     let rejected = resize(&mut Client::connect(s.addr).unwrap(), 0, &argb_hub(), &[Size { zone: 0, leds: 8 }]).unwrap();
     assert_eq!(rejected, ["Channel 1 quedó en 0 LED"]);
 }
+
+#[test]
+fn unplugging_a_device_never_confuses_the_client() {
+    let all = fixtures();
+    let s = MockServer::start(all.clone()).unwrap();
+    let mut cl = Client::connect(s.addr).unwrap();
+    assert!(!cl.list_changed().unwrap());
+    s.change_list(|l| drop(l.remove(OTHER as usize)));
+    // El aviso llega antes que la respuesta: no es un error y queda anotado.
+    assert_eq!(cl.controller_count().unwrap(), 5);
+    assert!(cl.list_changed().unwrap());
+    assert!(!cl.list_changed().unwrap());
+    let now = cl.controllers().unwrap();
+    assert!(devices::same(&now[OTHER as usize], &all[BOARD as usize]), "la placa ocupa el lugar del que se quitó");
+}
+
+#[test]
+fn animation_follows_its_device_when_the_list_changes() {
+    use flyhub_lib::apply::{AnimTarget, Animator};
+    use flyhub_lib::openrgb::parser::Rgb;
+    use std::time::Duration;
+    let all = fixtures();
+    let s = MockServer::start(all.clone()).unwrap();
+    let gpu = all[GPU as usize].clone();
+    let _a = Animator::start(s.addr, vec![AnimTarget::Wave { index: GPU, controller: gpu, color: Rgb { r: 255, g: 0, b: 0 }, brightness: 100, speed: 100 }]);
+    let targets = || { s.log.lock().unwrap().iter().filter(|x| x.kind == p::UPDATE_LEDS).map(|x| x.device).collect::<Vec<_>>() };
+    std::thread::sleep(Duration::from_millis(400));
+    assert!(!targets().is_empty() && targets().iter().all(|d| *d == GPU));
+
+    s.change_list(|l| drop(l.remove(CORSAIR as usize)));
+    std::thread::sleep(Duration::from_millis(150)); // el cuadro que ya iba en camino
+    s.log.lock().unwrap().clear();
+    std::thread::sleep(Duration::from_millis(400));
+    assert!(!targets().is_empty() && targets().iter().all(|d| *d == GPU - 1), "sigue a la gráfica: {:?}", targets());
+
+    s.change_list(|l| drop(l.remove(GPU as usize - 1)));
+    std::thread::sleep(Duration::from_millis(150));
+    s.log.lock().unwrap().clear();
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(targets().is_empty(), "si se quitó, no se anima otro en su lugar");
+}

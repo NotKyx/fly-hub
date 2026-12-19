@@ -23,6 +23,7 @@ pub struct MockServer {
     pub state: Arc<Mutex<Vec<Controller>>>,
     /// Como un controlador que no acepta el tamaño pedido: OpenRGB no avisa.
     pub ignore_resize: Arc<AtomicBool>,
+    clients: Arc<Mutex<Vec<TcpStream>>>,
 }
 
 impl MockServer {
@@ -33,15 +34,26 @@ impl MockServer {
         let state = Arc::new(Mutex::new(controllers));
         let ignore_resize = Arc::new(AtomicBool::new(false));
         let (l2, s2, i2) = (log.clone(), state.clone(), ignore_resize.clone());
+        let clients = Arc::new(Mutex::new(Vec::new()));
+        let open = clients.clone();
         thread::spawn(move || {
             for stream in listener.incoming().flatten() {
+                open.lock().unwrap().extend(stream.try_clone());
                 let (l3, s3, i3) = (l2.clone(), s2.clone(), i2.clone());
                 thread::spawn(move || {
                     let _ = serve(stream, l3, s3, i3);
                 });
             }
         });
-        Ok(MockServer { addr, log, state, ignore_resize })
+        Ok(MockServer { addr, log, state, ignore_resize, clients })
+    }
+
+    /// Como OpenRGB 1.1 al conectar o quitar un USB: cambia la lista (y los índices) y avisa a todos.
+    pub fn change_list(&self, edit: impl FnOnce(&mut Vec<Controller>)) {
+        edit(&mut self.state.lock().unwrap());
+        for c in self.clients.lock().unwrap().iter_mut() {
+            let _ = reply(c, 0, p::DEVICE_LIST_UPDATED, &[]);
+        }
     }
 
     /// Paquetes de escritura recibidos (tamaño de zonas, modos, LEDs y guardados).

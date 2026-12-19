@@ -230,7 +230,12 @@ async function flush() {
       applyAgain = false;
       try {
         const res = await api.apply(buildPlan());
-        if (res && res.failures && res.failures.length) toast(`No se pudo aplicar en ${res.failures.length} componente(s): ${res.failures[0].message}`);
+        if (res && res.moved) {
+          // Se conectó o se quitó algo: se lee la lista nueva y se aplica otra vez sobre ella.
+          devices = await scanAll(() => {});
+          renderAll();
+          applyAgain = true;
+        } else if (res && res.failures && res.failures.length) toast(`No se pudo aplicar en ${res.failures.length} componente(s): ${res.failures[0].message}`);
       } catch (e) { toast(errText(e)); }
     } while (applyAgain);
   } finally { applying = false; }

@@ -71,6 +71,8 @@ struct ChannelResult {
 struct ApplyResult {
     applied: usize,
     failures: Vec<Failure>,
+    /// La lista de componentes cambió: la interfaz debe volver a leerla.
+    moved: bool,
 }
 
 fn status(app: &AppHandle, state: &'static str, text: &str) {
@@ -85,11 +87,7 @@ fn engine(core: &mut Core) -> &mut Engine {
 /// que el motor se vuelve a abrir, porque OpenRGB puede cambiar el orden.
 fn refresh(core: &mut Core, addr: std::net::SocketAddr) -> Result<Vec<Device>, String> {
     let mut cl = Client::connect(addr).map_err(|e| e.to_string())?;
-    let count = cl.controller_count().map_err(|e| e.to_string())?;
-    let mut controllers = Vec::new();
-    for i in 0..count {
-        controllers.push(cl.controller(i).map_err(|e| e.to_string())?);
-    }
+    let controllers = cl.controllers().map_err(|e| e.to_string())?;
     #[cfg_attr(not(debug_assertions), allow(unused_mut))]
     let mut list = devices::build(&controllers);
     // Solo en desarrollo: FLYHUB_TEST_WRITE_ONLY="texto1,texto2" deja con escritura únicamente los
@@ -109,6 +107,27 @@ fn refresh(core: &mut Core, addr: std::net::SocketAddr) -> Result<Vec<Device>, S
         .map(|(i, (device, controller))| Entry { device, index: i as u32, controller })
         .collect();
     Ok(list)
+}
+
+/// Conecta antes de escribir y se asegura de que los índices sean los actuales: OpenRGB renumera
+/// al conectar o quitar un USB, y un índice viejo escribiría en otro componente.
+/// Devuelve también si el motor se acaba de abrir y si se conectó o quitó algún componente.
+fn connect_current(core: &mut Core) -> Result<(Client, std::net::SocketAddr, bool, bool), String> {
+    let (addr, started) = engine(core).ensure()?;
+    let mut cl = Client::connect(addr).map_err(|e| e.to_string())?;
+    let mut stale = started || core.devices.is_empty();
+    if !stale {
+        let now = cl.controllers().map_err(|e| e.to_string())?;
+        stale = now.len() != core.devices.len() || !now.iter().zip(&core.devices).all(|(c, e)| devices::same(c, &e.controller));
+    }
+    let mut moved = false;
+    if stale {
+        let ids = |core: &Core| core.devices.iter().map(|e| e.device.id.clone()).collect::<std::collections::BTreeSet<_>>();
+        let before = ids(core);
+        refresh(core, addr)?;
+        moved = !before.is_empty() && before != ids(core);
+    }
+    Ok((cl, addr, started, moved))
 }
 
 #[tauri::command]
@@ -132,15 +151,15 @@ async fn scan_devices(app: AppHandle) -> Result<Vec<Device>, String> {
 
 fn run_plan(app: &AppHandle, core: &mut Core, plan: &Plan, persist: bool) -> Result<ApplyResult, String> {
     core.animator = None; // detiene una animación anterior antes de escribir
-    let (addr, started) = engine(core).ensure()?;
-    if started || core.devices.is_empty() {
-        refresh(core, addr)?;
-    }
-    let mut cl = Client::connect(addr).map_err(|e| e.to_string())?;
+    let (mut cl, addr, started, mut moved) = connect_current(core)?;
     let mut applied = 0;
     let mut failures = Vec::new();
     let mut anim = Vec::new();
     for item in &plan.items {
+        if cl.list_changed().map_err(|e| e.to_string())? {
+            refresh(core, addr)?;
+            moved = true;
+        }
         let Some(e) = core.devices.iter().find(|e| e.device.id == item.device_id) else {
             failures.push(Failure { device_id: item.device_id.clone(), message: "El componente ya no está conectado.".into() });
             continue;
@@ -207,7 +226,7 @@ fn run_plan(app: &AppHandle, core: &mut Core, plan: &Plan, persist: bool) -> Res
         // La RAM Corsair RS guarda en su memoria con cada cambio: con "Ola" queda en color fijo.
         if item.native.is_none() && item.effect == "wave" && apply::can_animate(&e.controller) {
             anim.push(AnimTarget::Wave {
-                index: e.index, leds: e.controller.colors.len(),
+                index: e.index, controller: e.controller.clone(),
                 color: Rgb::from_hex(&item.color).unwrap_or(Rgb { r: 0x00, g: 0xE0, b: 0xC8 }),
                 brightness: item.brightness, speed: item.speed,
             });
@@ -216,7 +235,7 @@ fn run_plan(app: &AppHandle, core: &mut Core, plan: &Plan, persist: bool) -> Res
             let c1 = Rgb::from_hex(&item.color).unwrap_or(Rgb { r: 0xFF, g: 0xFF, b: 0xFF });
             let c2 = item.color2.as_deref().and_then(Rgb::from_hex).unwrap_or(c1);
             anim.push(AnimTarget::Rain {
-                index: e.index, leds: e.controller.colors.len(), colors: [c1, c2],
+                index: e.index, controller: e.controller.clone(), colors: [c1, c2],
                 brightness: item.brightness, speed: item.speed, up: item.direction.as_deref() == Some("up"),
             });
         }
@@ -231,7 +250,7 @@ fn run_plan(app: &AppHandle, core: &mut Core, plan: &Plan, persist: bool) -> Res
     if persist {
         core.persisted = Some(plan.clone());
     }
-    Ok(ApplyResult { applied, failures })
+    Ok(ApplyResult { applied, failures, moved })
 }
 
 #[tauri::command]
@@ -261,15 +280,11 @@ async fn test_experimental(app: AppHandle, device_id: String, color: String) -> 
         let color = Rgb::from_hex(&color).ok_or("Color inválido.")?;
         let state = app.state::<AppState>();
         let mut core = state.0.lock().map_err(|_| "Estado interno no disponible.")?;
-        let (addr, started) = engine(&mut core).ensure()?;
-        if started || core.devices.is_empty() {
-            refresh(&mut core, addr)?;
-        }
+        let (mut cl, ..) = connect_current(&mut core)?;
         let e = core.devices.iter().find(|e| e.device.id == device_id).ok_or("El componente ya no está conectado.")?;
         if !e.device.experimental {
             return Err("Este componente no se puede probar de forma segura.".into());
         }
-        let mut cl = Client::connect(addr).map_err(|e| e.to_string())?;
         apply::apply_experimental(&mut cl, e.index, &e.controller, color, 100).map_err(|e| e.to_string())?;
         // Espera a que el motor procese el cambio; si se cerró, falla aquí y no en la próxima orden.
         cl.controller_count().map(|_| ()).map_err(|e| e.to_string())
@@ -284,15 +299,11 @@ async fn set_channel_leds(app: AppHandle, device_id: String, sizes: Vec<channels
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let mut core = state.0.lock().map_err(|_| "Estado interno no disponible.")?;
-        let (addr, started) = engine(&mut core).ensure()?;
-        if started || core.devices.is_empty() {
-            refresh(&mut core, addr)?;
-        }
+        let (mut cl, addr, ..) = connect_current(&mut core)?;
         let e = core.devices.iter().find(|e| e.device.id == device_id).ok_or("El componente ya no está conectado.")?;
         if e.device.channels.is_empty() {
             return Err("A este componente no se le puede indicar cuántos LED tiene.".into());
         }
-        let mut cl = Client::connect(addr).map_err(|e| e.to_string())?;
         let rejected = channels::resize(&mut cl, e.index, &e.controller, &sizes)?;
         Ok(ChannelResult { devices: refresh(&mut core, addr)?, rejected })
     })

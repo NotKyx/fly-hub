@@ -182,6 +182,11 @@ pub fn stable_id(c: &Controller) -> String {
     format!("orgb:{}|{}", stable_location(&c.location), c.name.trim())
 }
 
+/// ¿Es el mismo componente? Compara la ubicación completa: el índice cambia al conectar o quitar un USB.
+pub fn same(a: &Controller, b: &Controller) -> bool {
+    a.location == b.location && a.name == b.name
+}
+
 /// Construye la lista; numera los nombres repetidos ("Memoria XPG (ENE) · 2").
 pub fn build(controllers: &[Controller]) -> Vec<Device> {
     let mut out: Vec<Device> = controllers.iter().map(|c| Device {

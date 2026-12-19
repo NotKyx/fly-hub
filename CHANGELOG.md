@@ -6,6 +6,7 @@ Fly Hub está en pruebas y mejora constante. Aquí se anota lo que cambia en cad
 
 - Los controladores de ventiladores y tiras que aparecían con 0 LED ya se pueden configurar: indica cuántos hay en cada canal y después haz la prueba de tres colores. El ajuste se recuerda al reiniciar.
 - El informe de compatibilidad indica cuántos LED admite cada canal.
+- Al conectar o quitar un componente USB con Fly Hub abierto, cada luz recibe siempre su propio cambio. Antes Fly Hub podía confundir un componente con otro o dejar de controlarlo.
 
 ## 4.3.0 · 19 de diciembre de 2026
 

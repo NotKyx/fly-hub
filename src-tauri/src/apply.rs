@@ -303,11 +303,11 @@ pub struct Animator {
 
 pub enum AnimTarget {
     /// "Ola": todo el componente respira, desfasado respecto de los demás.
-    Wave { index: u32, leds: usize, color: Rgb, brightness: u8, speed: u8 },
+    Wave { index: u32, controller: Controller, color: Rgb, brightness: u8, speed: u8 },
     /// Estudio por zonas.
     Zones { index: u32, controller: Controller, looks: Vec<ZoneLook> },
     /// "Lluvia": una gota larga que cae por el componente y pasa del primer color al segundo.
-    Rain { index: u32, leds: usize, colors: [Rgb; 2], brightness: u8, speed: u8, up: bool },
+    Rain { index: u32, controller: Controller, colors: [Rgb; 2], brightness: u8, speed: u8, up: bool },
 }
 
 /// Un fotograma de la lluvia, imitando la "Rain" de la RAM Corsair: una gota larga que cae
@@ -365,23 +365,33 @@ fn hash01(x: u32) -> f32 {
 }
 
 impl AnimTarget {
-    fn index(&self) -> u32 {
+    fn parts(&mut self) -> (&mut u32, &Controller) {
         match self {
-            AnimTarget::Wave { index, .. } | AnimTarget::Zones { index, .. } | AnimTarget::Rain { index, .. } => *index,
+            AnimTarget::Wave { index, controller, .. } | AnimTarget::Zones { index, controller, .. } | AnimTarget::Rain { index, controller, .. } => (index, controller),
         }
+    }
+
+    /// Busca el componente en la lista actual. Falso si ya no está (o si cambió cuántos LED tiene).
+    fn locate(&mut self, list: &[Controller]) -> bool {
+        let (index, known) = self.parts();
+        let found = list.iter().position(|c| crate::devices::same(c, known) && c.colors.len() == known.colors.len());
+        if let Some(i) = found {
+            *index = i as u32;
+        }
+        found.is_some()
     }
 
     fn frame(&self, n: usize, t: f32) -> Vec<Rgb> {
         match self {
-            AnimTarget::Wave { leds, color, brightness, speed, .. } => {
+            AnimTarget::Wave { controller, color, brightness, speed, .. } => {
                 let hz = 0.15 + 0.85 * f32::from(*speed) / 100.0;
                 let wave = 0.5 + 0.5 * (t * hz * std::f32::consts::TAU - n as f32 * 0.9).sin();
                 let pct = (f32::from(*brightness) * (0.25 + 0.75 * wave)).round() as u8;
-                vec![color.scaled(pct); *leds]
+                vec![color.scaled(pct); controller.colors.len()]
             }
             AnimTarget::Zones { controller, looks, .. } => zones::render(controller, looks, f64::from(t)),
             // Mismo reloj en todos: dos memorias con el mismo estilo (vinculadas) caen juntas.
-            AnimTarget::Rain { leds, colors, brightness, speed, up, .. } => rain_frame(*leds, *colors, *brightness, *speed, *up, 0, t),
+            AnimTarget::Rain { controller, colors, brightness, speed, up, .. } => rain_frame(controller.colors.len(), *colors, *brightness, *speed, *up, 0, t),
         }
     }
 }
@@ -392,19 +402,35 @@ pub fn can_animate(c: &Controller) -> bool {
 }
 
 impl Animator {
-    pub fn start(addr: SocketAddr, targets: Vec<AnimTarget>) -> Animator {
+    pub fn start(addr: SocketAddr, mut targets: Vec<AnimTarget>) -> Animator {
         let stop = Arc::new(AtomicBool::new(false));
         let flag = stop.clone();
         let handle = thread::spawn(move || {
             let Ok(mut cl) = Client::connect(addr) else { return };
             let start = Instant::now();
             let mut last: Vec<Vec<Rgb>> = vec![Vec::new(); targets.len()];
+            // Es una conexión nueva: la lista pudo cambiar antes de abrirla.
+            let mut present = vec![false; targets.len()];
+            let mut check = true;
             while !flag.load(Ordering::Relaxed) {
                 let t = start.elapsed().as_secs_f32();
-                for (n, tg) in targets.iter().enumerate() {
+                // Al conectar o quitar un USB los índices cambian: sin esto se animaría otro componente.
+                match cl.list_changed() {
+                    Ok(moved) => check |= moved,
+                    Err(_) => return,
+                }
+                if check {
+                    let Ok(list) = cl.controllers() else { return };
+                    for (n, tg) in targets.iter_mut().enumerate() {
+                        present[n] = tg.locate(&list);
+                        last[n].clear();
+                    }
+                    check = false;
+                }
+                for (n, tg) in targets.iter_mut().enumerate().filter(|(n, _)| present[*n]) {
                     let frame = tg.frame(n, t);
                     if frame != last[n] {
-                        if cl.update_leds(tg.index(), &frame).is_err() {
+                        if cl.update_leds(*tg.parts().0, &frame).is_err() {
                             return;
                         }
                         last[n] = frame;

@@ -90,7 +90,7 @@ fn main() {
             let color = flyhub_lib::openrgb::parser::Rgb::from_hex(&a[5]).unwrap_or_else(|| fail("color inválido"));
             let anim = flyhub_lib::apply::Animator::start(
                 addr,
-                vec![flyhub_lib::apply::AnimTarget::Wave { index, leds: c.colors.len(), color, brightness, speed: 50 }],
+                vec![flyhub_lib::apply::AnimTarget::Wave { index, controller: c.clone(), color, brightness, speed: 50 }],
             );
             println!("Ola en \"{}\" durante {secs} s (sin guardar en memoria)", c.name);
             std::thread::sleep(std::time::Duration::from_secs(secs));

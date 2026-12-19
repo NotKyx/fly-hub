@@ -76,6 +76,10 @@ Para pasar a una versión nueva, pruébala con OpenRGB y cambia en ese archivo l
 
 Para validar una familia, reúne informes de varias personas con el mismo modelo, agrégala en `allows_writes` y suma una muestra anónima a las pruebas.
 
+### Componentes que cambian de número
+
+OpenRGB 1.1 renumera la lista al conectar o quitar un USB y avisa con `DEVICE_LIST_UPDATED` (100) sin que se le pida. Antes de escribir, usa `connect_current` (`lib.rs`), que compara la lista; las animaciones buscan de nuevo su componente en cada aviso. Para simularlo, escribe `quitar N` en la ventana de `mock_engine`.
+
 ### LED por canal
 
 Muchos controladores ARGB llegan con 0 LED y `can_try` los descarta. `devices::channels` lista los canales cuyo mínimo y máximo son distintos, solo en componentes que cumplen las demás reglas de `can_try`, y `channels::resize` es la única vía para cambiarlos.
