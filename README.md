@@ -43,7 +43,7 @@ Placa base, tarjeta gráfica y memoria RAM, sin instalar un programa por cada ma
 | **Gigabyte** | Tarjetas gráficas con RGB Fusion | ✅ Compatible |
 | **Corsair** | Memoria RAM Vengeance RGB | ✅ Compatible |
 | **XPG / ADATA** | Memoria RAM RGB | ✅ Compatible |
-| **ASUS, Cooler Master, Corsair, NZXT, Lian Li y otras** | Lo que OpenRGB detecte por USB con modo directo | 🧪 Se puede probar: color fijo |
+| **ASUS, Cooler Master, Corsair y otras** | Lo que OpenRGB detecte por USB con modo directo | 🧪 Se puede probar: color fijo |
 | Otras marcas | Memorias y gráficas sin validar, y todo lo de MSI | 👁️ Solo lectura por ahora |
 
 Los ventiladores y tiras LED conectados a la placa se controlan como zonas de la placa.
