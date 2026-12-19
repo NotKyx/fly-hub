@@ -269,6 +269,21 @@ fn apply_static(cl: &mut Client, index: u32, c: &Controller, color: Rgb, brightn
     Ok(())
 }
 
+/// Modo directo con un color por LED: no se guarda en la memoria del componente.
+pub fn direct_mode(c: &Controller) -> Option<usize> {
+    find(c, &["Direct"], |m| m.color_mode == cm::PER_LED)
+}
+
+/// Componentes en prueba: solo un color fijo en modo directo. Nunca guarda ni usa otros modos.
+pub fn apply_experimental(cl: &mut Client, index: u32, c: &Controller, color: Rgb, brightness: u8) -> Result<(), OrgbError> {
+    let Some(i) = direct_mode(c).filter(|_| crate::devices::can_try(c)) else {
+        return Err(OrgbError::Protocol("Este componente no se puede probar de forma segura.".into()));
+    };
+    cl.update_mode(index, i, &c.modes[i])?;
+    thread::sleep(MODE_DELAY);
+    cl.update_leds(index, &vec![color.scaled(brightness); c.colors.len()])
+}
+
 /// Regla `ShouldSaveMode` de 3.13 para el guardado automático: solo modos con guardado
 /// manual y solo en dispositivos sin control explícito de memoria. Devuelve si guardó.
 fn save(cl: &mut Client, index: u32, c: &Controller, i: usize, m: &Mode, persist: bool) -> Result<bool, OrgbError> {

@@ -5,6 +5,7 @@ pub mod engine;
 pub mod legacy;
 pub mod openrgb;
 pub mod pawnio;
+pub mod report;
 pub mod settings;
 pub mod zones;
 
@@ -39,6 +40,8 @@ struct Core {
     written: std::collections::HashMap<String, PlanItem>,
     /// Efectos por zona escritos por USB en las placas ASRock (por componente).
     hw_zones: std::collections::HashMap<String, asrock::HwState>,
+    /// Componentes sin validar que la persona activó después de probarlos.
+    experimental: std::collections::HashSet<String>,
 }
 
 struct AppState(Mutex<Core>);
@@ -89,6 +92,7 @@ fn refresh(core: &mut Core, addr: std::net::SocketAddr) -> Result<Vec<Device>, S
         for (d, c) in list.iter_mut().zip(&controllers) {
             if !keys.iter().any(|k| c.name.to_lowercase().contains(k)) {
                 d.writable = false;
+                d.experimental = false;
             }
         }
     }
@@ -134,6 +138,13 @@ fn run_plan(app: &AppHandle, core: &mut Core, plan: &Plan, persist: bool) -> Res
         };
         // La política se aplica también aquí: la interfaz no puede forzar escritura.
         if !e.device.writable {
+            if e.device.experimental && core.experimental.contains(&item.device_id) {
+                let color = if item.effect == "off" { Rgb::BLACK } else { Rgb::from_hex(&item.color).unwrap_or(Rgb::BLACK) };
+                match apply::apply_experimental(&mut cl, e.index, &e.controller, color, item.brightness) {
+                    Ok(()) => applied += 1,
+                    Err(err) => failures.push(Failure { device_id: item.device_id.clone(), message: err.to_string() }),
+                }
+            }
             continue;
         }
         if !item.zones.is_empty() && zones::supports_zones(&e.controller) {
@@ -226,6 +237,60 @@ async fn apply_plan(app: AppHandle, plan: Plan) -> Result<ApplyResult, String> {
     .map_err(|e| e.to_string())?
 }
 
+/// Componentes en prueba que la persona activó (la interfaz los recuerda en la configuración).
+#[tauri::command(async)]
+fn set_experimental(app: AppHandle, ids: Vec<String>) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    state.0.lock().map_err(|_| "Estado interno no disponible.")?.experimental = ids.into_iter().collect();
+    Ok(())
+}
+
+/// Un color de la prueba guiada. Solo toca ese componente: lo demás sigue como estaba.
+#[tauri::command]
+async fn test_experimental(app: AppHandle, device_id: String, color: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let color = Rgb::from_hex(&color).ok_or("Color inválido.")?;
+        let state = app.state::<AppState>();
+        let mut core = state.0.lock().map_err(|_| "Estado interno no disponible.")?;
+        let (addr, started) = engine(&mut core).ensure()?;
+        if started || core.devices.is_empty() {
+            refresh(&mut core, addr)?;
+        }
+        let e = core.devices.iter().find(|e| e.device.id == device_id).ok_or("El componente ya no está conectado.")?;
+        if !e.device.experimental {
+            return Err("Este componente no se puede probar de forma segura.".into());
+        }
+        let mut cl = Client::connect(addr).map_err(|e| e.to_string())?;
+        apply::apply_experimental(&mut cl, e.index, &e.controller, color, 100).map_err(|e| e.to_string())?;
+        // Espera a que el motor procese el cambio; si se cerró, falla aquí y no en la próxima orden.
+        cl.controller_count().map(|_| ()).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Texto del informe de compatibilidad. Solo se muestra: no se envía a ninguna parte.
+#[tauri::command(async)]
+fn compat_report(app: AppHandle, device_id: String, answers: Vec<report::Answer>) -> Result<String, String> {
+    let state = app.state::<AppState>();
+    let core = state.0.lock().map_err(|_| "Estado interno no disponible.")?;
+    let e = core.devices.iter().find(|e| e.device.id == device_id).ok_or("El componente ya no está conectado.")?;
+    Ok(report::build(&e.controller, &answers))
+}
+
+/// Abre la página de informes en el navegador. El Explorador la abre sin permisos de administrador.
+#[tauri::command(async)]
+fn open_report_page() -> Result<(), String> {
+    // C:\Windows\System32\x -> C:\Windows
+    let any = engine::system_exe("x");
+    let windows = any.ancestors().nth(2).ok_or("No se encontró la carpeta de Windows.")?;
+    std::process::Command::new(windows.join("explorer.exe"))
+        .arg("https://github.com/NotKyx/fly-hub/issues/new/choose")
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("No se pudo abrir el navegador: {e}"))
+}
+
 /// Al ocultar la ventana: guarda en la memoria de los dispositivos (solo si cambió algo)
 /// y cierra el motor si no hay animaciones por software.
 fn go_idle(app: &AppHandle) {
@@ -236,7 +301,9 @@ fn go_idle(app: &AppHandle) {
             let _ = run_plan(app, &mut core, &plan, true);
         }
     }
-    if core.animator.is_none() {
+    // El modo directo puede perderse al cerrar el motor: con componentes en prueba sigue abierto.
+    let in_trial = core.last_plan.as_ref().is_some_and(|p| p.items.iter().any(|i| core.experimental.contains(&i.device_id)));
+    if core.animator.is_none() && !in_trial {
         if let Some(e) = core.engine.as_mut() {
             e.stop();
         }
@@ -552,7 +619,8 @@ pub fn run() {
             scan_devices, apply_plan, load_settings, save_settings,
             check_update, install_update, install_pawnio, legacy_import, environment_info,
             boot_mode, boot_finish, window_minimize, window_hide, window_show, window_visible,
-            set_tray_mode, start_with_windows, set_start_with_windows, legacy_app_settings
+            set_tray_mode, start_with_windows, set_start_with_windows, legacy_app_settings,
+            set_experimental, test_experimental, compat_report, open_report_page
         ])
         .on_window_event(|window, event| match event {
             // Con la bandeja activada, cerrar oculta la ventana (los efectos siguen); si no, sale.

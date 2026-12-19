@@ -10,11 +10,15 @@ Usa el [formulario de errores](https://github.com/NotKyx/fly-hub/issues/new?temp
 - La marca y el modelo del componente.
 - Qué hiciste, qué esperabas y qué pasó. Una foto o un video de las luces ayuda mucho.
 
+## Probar un componente
+
+Si Fly Hub muestra **Probar este componente**, haz la prueba de tres colores y envíanos el resultado con el [informe de compatibilidad](https://github.com/NotKyx/fly-hub/issues/new?template=compat_report.yml). Así validamos modelos que no tenemos.
+
 ## Pedir un componente
 
 Usa el [formulario de sugerencias](https://github.com/NotKyx/fly-hub/issues/new?template=feature_request.yml) y cuéntanos si [OpenRGB](https://openrgb.org) lo detecta. Si sabes usar la terminal, puedes adjuntar una [muestra de solo lectura](docs/DESARROLLO.md#leer-un-componente-sin-escribir).
 
-Un componente nuevo se habilita únicamente después de probarlo en hardware real. Nunca se activa solo por su marca o nombre.
+Un componente pasa a compatible únicamente después de probarlo en hardware real. Mientras tanto queda en solo lectura, salvo que su dueño lo pruebe y lo active. Nunca se activa solo por su marca o nombre.
 
 ## Código
 

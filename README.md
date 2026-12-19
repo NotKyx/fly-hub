@@ -43,11 +43,24 @@ Placa base, tarjeta gráfica y memoria RAM, sin instalar un programa por cada ma
 | **Gigabyte** | Tarjetas gráficas con RGB Fusion | ✅ Compatible |
 | **Corsair** | Memoria RAM Vengeance RGB | ✅ Compatible |
 | **XPG / ADATA** | Memoria RAM RGB | ✅ Compatible |
-| Otras marcas | Lo que detecte OpenRGB | 👁️ Solo lectura por ahora |
+| **ASUS, Cooler Master, Corsair, NZXT, Lian Li y otras** | Lo que OpenRGB detecte por USB con modo directo | 🧪 Se puede probar: color fijo |
+| Otras marcas | Memorias y gráficas sin validar, y todo lo de MSI | 👁️ Solo lectura por ahora |
 
 Los ventiladores y tiras LED conectados a la placa se controlan como zonas de la placa.
 
-Dentro de una misma marca hay modelos muy distintos, así que alguno puede no responder bien. Lo que Fly Hub no reconoce como compatible se muestra en **solo lectura**: aparece en la lista, pero nunca se le envían cambios. ¿Falta el tuyo? [Pídelo aquí](https://github.com/NotKyx/fly-hub/issues/new?template=feature_request.yml).
+Dentro de una misma marca hay modelos muy distintos, así que alguno puede no responder bien. Lo que Fly Hub no reconoce como compatible se muestra en **solo lectura**: aparece en la lista, pero no se le envían cambios.
+
+### Probar un componente que no está validado
+
+Si Fly Hub muestra **Probar este componente**, puedes hacer una prueba de tres colores. Si responde bien, tú decides si lo activas. Mientras está en prueba:
+
+- Solo usa un color fijo, en modo directo. Fly Hub nunca pide guardarlo en la memoria del componente.
+- Fly Hub debe quedar en los iconos ocultos para mantener el color.
+- Al final puedes copiar un **informe de compatibilidad** sin números de serie. Fly Hub no lo envía: tú decides si lo [compartes](https://github.com/NotKyx/fly-hub/issues/new?template=compat_report.yml).
+
+Los controladores de ventiladores a los que les falte indicar cuántos LED tienen conectados todavía no se pueden probar. Los componentes MSI quedan fuera porque [OpenRGB advierte](https://gitlab.com/CalcProgrammer1/OpenRGB) que su código dañó el controlador de luces de algunas de sus placas.
+
+¿Falta el tuyo? [Pídelo aquí](https://github.com/NotKyx/fly-hub/issues/new?template=feature_request.yml).
 
 ## Instalación
 
@@ -98,7 +111,7 @@ Solo con efectos que dibuja Fly Hub, como la lluvia en memorias XPG. Los demás 
 <details>
 <summary><b>¿Puede dañar mis componentes?</b></summary>
 
-Fly Hub no escribe firmware y solo envía cambios a los componentes compatibles. Aun así, es un programa en pruebas que se entrega sin garantía.
+Fly Hub no escribe firmware y solo envía cambios a los componentes compatibles y a los que tú decidas probar. Probar uno sin validar tiene más riesgo: puede no responder o quedar con un color raro hasta reiniciar el PC. Es un programa en pruebas que se entrega sin garantía.
 </details>
 
 ## Cómo funciona
@@ -125,7 +138,7 @@ Fly Hub es gratis, para uso personal o comercial. El código se puede leer, pero
 
 OpenRGB y los demás componentes incluidos conservan sus propias licencias, listadas en [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
-Fly Hub no está afiliado a ASRock, Gigabyte, Corsair, ADATA/XPG ni OpenRGB. Las marcas pertenecen a sus dueños.
+Fly Hub no está afiliado a OpenRGB ni a ninguna de las marcas mencionadas. Las marcas pertenecen a sus dueños.
 
 <div align="center">
 

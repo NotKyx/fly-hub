@@ -17,6 +17,10 @@
     loadSettings: () => invoke('load_settings'),
     saveSettings: (settings) => invoke('save_settings', { settings }),
     apply: (plan) => invoke('apply_plan', { plan }),
+    setExperimental: (ids) => invoke('set_experimental', { ids }),
+    testExperimental: (deviceId, color) => invoke('test_experimental', { deviceId, color }),
+    compatReport: (deviceId, answers) => invoke('compat_report', { deviceId, answers }),
+    openReportPage: () => invoke('open_report_page'),
     onEngine: (cb) => listen('engine-status', cb),
     checkUpdate: (hidden = false) => invoke('check_update', { hidden }),
     installUpdate: () => invoke('install_update'),
@@ -44,6 +48,7 @@
     { id: 'demo:xpg1', name: 'Memoria XPG (ENE) · 1', vendor: 'XPG / ENE', kind: 'ram', writable: true, zones: ['DRAM'], zoneStudio: false, animatable: true },
     { id: 'demo:xpg2', name: 'Memoria XPG (ENE) · 2', vendor: 'XPG / ENE', kind: 'ram', writable: true, zones: ['DRAM'], zoneStudio: false, animatable: true },
     { id: 'demo:gpu', name: 'Tarjeta gráfica Gigabyte', vendor: 'Gigabyte', kind: 'gpu', writable: true, zones: ['GPU Zone'], zoneStudio: false, animatable: true },
+    { id: 'demo:fans', name: 'Controlador de ventiladores', vendor: 'Otra marca', kind: 'other', writable: false, experimental: true, zones: ['Canal 1', 'Canal 2'], zoneStudio: false, animatable: false },
     { id: 'demo:other', name: 'Teclado RGB', vendor: 'Otra marca', kind: 'other', writable: false, zones: ['Teclas'], zoneStudio: false, animatable: false },
     { id: 'demo:asrock', name: 'Placa base ASRock', vendor: 'ASRock', kind: 'board', writable: true,
       zones: ['RGB LED 1 Header', 'RGB LED 2 Header', 'Addressable Header 1', 'Addressable Header 2', 'PCH', 'IO Cover', 'PCB'], zoneStudio: true, animatable: true, hardwareZones: true,
@@ -80,6 +85,15 @@
       engineCb({ state: 'idle', text: plan.needsBackground ? 'Animación activa' : 'Motor en reposo' });
       return { applied: plan.items.length, failures: [] };
     },
+    setExperimental: async () => {},
+    testExperimental: async () => { await wait(160); },
+    compatReport: async (id, answers) => {
+      const d = demoDevices.find((x) => x.id === id);
+      const seen = { ok: 'se vio bien', other: 'se vio otro color', none: 'no cambió' };
+      return ['Informe de compatibilidad de Fly Hub (demostración)', `Componente: ${d.name}`, `Marca: ${d.vendor}`, `Se puede probar: ${d.experimental ? 'sí' : 'no'}`,
+        ...(answers.length ? answers.map((a, i) => `${['Rojo', 'Verde', 'Azul'][i]}: ${seen[a]}`) : ['Prueba: no realizada'])].join('\n');
+    },
+    openReportPage: async () => {},
     onEngine: async (cb) => { engineCb = cb; return () => {}; },
     checkUpdate: async () => ({ version: '4.3.0', notes: 'Pantalla de actualización con progreso.\nColores puros y selector de color completo.\nLluvia en dos colores para la RAM.' }),
     // Demo: simula la descarga de 12 MB y la instalación.

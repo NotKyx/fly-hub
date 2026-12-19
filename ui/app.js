@@ -88,6 +88,11 @@ let settings = null;
 const undoStack = [];
 let undoTimer = 0;
 let selected = { id: null, zone: null };
+// Componentes sin validar que se probaron y activaron. El núcleo los reconoce aparte de los compatibles.
+const inTrial = (d) => !!(d.experimental && settings.experimental && settings.experimental[d.id]);
+const markTrials = (list) => { for (const d of list) if (d.experimental) d.writable = inTrial(d); return list; };
+const scanAll = async (onDevice) => markTrials(await api.scan(onDevice));
+const sendTrials = () => api.setExperimental(Object.keys(settings.experimental || {}));
 const clone = (o) => JSON.parse(JSON.stringify(o));
 const defaultApp = () => ({ showOnStartup: true, trayMode: true, autoUpdate: true });
 const freshSettings = () => ({
@@ -158,7 +163,8 @@ function effectiveLook(d) {
   if (!settings.power) return { effect: 'off', color: '#000000', brightness: 0, speed: 0 };
   const c = devCfg(d.id);
   if (nativeOn(d, c)) return { effect: 'native', color: c.native.colors[0] || '#FFFFFF', colors: c.native.colors, brightness: c.brightness, speed: c.speed };
-  return c.follow ? settings.global : c;
+  const look = c.follow ? settings.global : c;
+  return d.experimental && look.effect !== 'off' ? { ...look, effect: 'static' } : look;
 }
 const pick = ({ effect, color, brightness, speed, color2, direction }) => ({ effect, color, brightness, speed,
   ...(effect === 'rain' ? { color2: color2 || RAIN_COLOR2, direction: direction || 'down' } : {}) });
@@ -186,6 +192,8 @@ function buildPlan() {
 // Efectos que dibuja Fly Hub cuadro a cuadro: se detienen cuando la app se cierra.
 function animated(i) {
   const d = devices.find((x) => x.id === i.deviceId);
+  // En prueba: al cerrar el motor el componente puede perder el color.
+  if (d && d.experimental) return true;
   if (i.zones) return i.zones.some((z) => z.effect !== 'solid' && z.effect !== 'off');
   return (i.effect === 'wave' || i.effect === 'rain') && d && d.animatable;
 }
@@ -239,7 +247,10 @@ function snapshot() {
 function change(fn) { snapshot(); fn(); commit(); }
 function undo() {
   if (!undoStack.length) return;
+  // Activar o quitar un componente en prueba no es parte del estilo.
+  const { experimental } = settings;
   settings = undoStack.pop();
+  settings.experimental = experimental;
   commit({ clearScene: false });
 }
 const errText = (e) => (typeof e === 'string' ? e : e && e.message) || 'Algo falló al hablar con el motor.';
@@ -576,6 +587,7 @@ function renderGlobal() {
   const hint = el('p', { class: 'hint' });
   const f = fx(g.effect);
   hint.textContent = g.effect === 'off' ? 'Todas las luces que siguen al PC quedan apagadas.'
+    : f.hw && devices.some((d) => controlled(d) && d.experimental) ? 'Corre en el propio hardware, salvo en los componentes en prueba: para ellos Fly Hub queda en los iconos ocultos.'
     : f.hw ? 'Corre en el propio hardware: Fly Hub no necesita quedar abierto.'
     : 'Este efecto mantiene Fly Hub en los iconos ocultos para animarlo.';
   hint.dataset.tone = f.hw ? '' : 'warn';
@@ -651,7 +663,7 @@ function renderDevices({ animate = false } = {}) {
       el('span', { class: 'dev-icon', style: `--led:${ledColor}` }, icon(KIND[d.kind].icon)),
       el('span', { style: 'min-width:0' },
         el('span', { class: 'dev-name' }, d.name),
-        el('span', { class: 'dev-meta' }, KIND[d.kind].label, linked(d) ? ' · Vinculada' : null, d.writable ? null : el('span', { class: 'ro' }, icon('lock'), 'Solo lectura'))),
+        el('span', { class: 'dev-meta' }, KIND[d.kind].label, linked(d) ? ' · Vinculada' : null, d.experimental && d.writable ? el('span', { class: 'ro' }, 'En prueba') : d.writable ? null : el('span', { class: 'ro' }, icon('lock'), 'Solo lectura'))),
       el('span', { class: 'dev-mode', 'data-mode': c.untouched ? 'keep' : '' }, mode, icon('chevron')));
     const li = el('li', { class: 'device', 'data-open': String(open), 'data-id': d.id, style: `--i:${i}` }, row);
     if (open) li.append(deviceDetail(d, c));
@@ -662,7 +674,12 @@ function renderDevices({ animate = false } = {}) {
 function deviceDetail(d, c) {
   const box = el('div', { class: 'dev-detail' });
   if (!d.writable) {
-    box.append(el('p', { class: 'ro-note' }, 'Fly Hub lo detecta, pero esta familia todavía no está validada para escritura. Por seguridad no le envía cambios.'));
+    box.append(el('p', { class: 'ro-note' }, d.experimental
+      ? 'Todavía no está validado, así que Fly Hub no le envía cambios. Puedes probarlo con tres colores y activarlo si responde bien.'
+      : 'Fly Hub lo detecta, pero todavía no puede cambiar sus luces de forma segura. No le envía cambios.'),
+    el('div', { class: 'trial-links' },
+      d.experimental ? el('button', { class: 'ghost small', onclick: () => openTrial(d) }, 'Probar este componente') : null,
+      el('button', { class: 'ghost small', onclick: () => openTrial(d, true) }, 'Ver informe')));
     return box;
   }
   const li = c.untouched && legacyNative.find((i) => i.deviceId === d.id);
@@ -687,6 +704,15 @@ function deviceDetail(d, c) {
     box.append(el('div', { class: 'follow' },
       el('button', { class: 'switch', role: 'switch', 'aria-checked': String(on), 'aria-label': 'Vincular componentes iguales', onclick: () => setLinked(d, !on) }),
       on ? `Vinculada con ${others}: los cambios se aplican a ${mates.length === 2 ? 'las dos' : 'todas'}` : `Vincular con ${others}`));
+  }
+  if (d.experimental) {
+    if (!c.follow) box.append(lookEditor(effectiveLook(d), (patch, grouped) => { snapshot(); Object.assign(c, patch); commit({ light: grouped }); if (!grouped) $('#undo-btn').disabled = false; },
+      { effects: EFFECTS.filter((e) => e.id === 'static' || e.id === 'off'), compact: true }));
+    box.append(el('p', { class: 'ro-note' }, 'En prueba: solo color fijo, sin guardar en su memoria. Fly Hub debe quedar en los iconos ocultos para mantenerlo.'),
+      el('div', { class: 'trial-links' },
+        el('button', { class: 'ghost small', onclick: () => openTrial(d) }, 'Repetir la prueba'),
+        el('button', { class: 'ghost small', onclick: () => setTrial(d, false) }, 'Dejar de usar')));
+    return box;
   }
   if (c.follow) { box.append(...rainNote(d)); return box; }
 
@@ -819,7 +845,7 @@ async function renderSettings() {
     ['Permisos de administrador', env.elevated ? 'Sí' : 'No: la RAM puede no aparecer'],
     ['PawnIO (acceso a RAM y placa)', pawnioText(env)],
     ['Motor', $('#engine-status').textContent],
-    ...devices.map((d) => [d.name, !d.writable ? 'Solo lectura' : [d.zoneStudio ? 'Por zonas' : null, d.animatable ? 'Animable' : 'Sin animaciones (guarda en su memoria)'].filter(Boolean).join(' · ')]),
+    ...devices.map((d) => [d.name, d.experimental ? (d.writable ? 'En prueba' : 'Solo lectura · se puede probar') : !d.writable ? 'Solo lectura' : [d.zoneStudio ? 'Por zonas' : null, d.animatable ? 'Animable' : 'Sin animaciones (guarda en su memoria)'].filter(Boolean).join(' · ')]),
   ];
   $('#diag').replaceChildren(...rows.flatMap(([k, v]) => [el('dt', {}, k), el('dd', {}, v)]));
   $('#set-pawnio').hidden = env.pawnio !== false;
@@ -850,7 +876,7 @@ function wireSettings() {
     const btn = e.currentTarget;
     btn.disabled = true;
     // Si la búsqueda falla se conserva la lista que ya había.
-    try { devices = await api.scan(() => {}); renderAll(); toast(`${devices.length} componentes encontrados.`); }
+    try { devices = await scanAll(() => {}); renderAll(); toast(`${devices.length} componentes encontrados.`); }
     catch (err) { toast(errText(err)); }
     finally { btn.disabled = false; renderSettings(); }
   });
@@ -930,7 +956,7 @@ async function runWizard() {
   $('#scan-skip').hidden = true;
   $('#scan-pawnio').hidden = true;
   try {
-    devices = await api.scan((d) => list.append(scanRow(d, d.writable ? 'Listo' : 'Solo lectura', d.writable ? '' : 'ro')));
+    devices = await scanAll((d) => list.append(scanRow(d, d.writable ? 'Listo' : 'Solo lectura', d.writable ? '' : 'ro')));
   } catch (e) {
     devices = [];
     return wizardProblem(errText(e));
@@ -1007,7 +1033,7 @@ function wizardStyle() {
   $('#wiz-finish').onclick = () => { $('#wizard').hidden = true; showMain({ intro: true }); checkUpdates(); watchUpdates(); };
 }
 async function scan(onDevice) {
-  try { return await api.scan(onDevice); }
+  try { return await scanAll(onDevice); }
   catch (e) { toast(errText(e)); return []; }
 }
 
@@ -1070,6 +1096,105 @@ async function offerNativeImport() {
     selectPart(items[0].deviceId, null);
   });
 }
+// ---------- Componentes en prueba ----------
+// Advertencia, tres colores con una pregunta cada uno, resultado e informe. El informe se muestra
+// completo y la persona decide si lo copia: Fly Hub nunca lo envía.
+const TRIAL_COLORS = [['rojo', '#FF0000'], ['verde', '#00FF00'], ['azul', '#0000FF']];
+let trial = null;
+async function setTrial(d, on) {
+  const before = settings.experimental || {};
+  const next = { ...before };
+  if (on) next[d.id] = true; else delete next[d.id];
+  settings.experimental = next;
+  try { await sendTrials(); } catch (e) { settings.experimental = before; toast(errText(e)); return false; }
+  markTrials(devices);
+  commit({ clearScene: false });
+  if (!on) toast(`Fly Hub ya no controla ${d.name}. Puede conservar el último color hasta reiniciar el PC.`);
+  return true;
+}
+function trialView(title, body, actions) {
+  $('#trial-title').textContent = title;
+  $('#trial-body').replaceChildren(...body);
+  $('#trial-error').hidden = true;
+  $('#trial-actions').replaceChildren(...actions);
+  // El foco va al título para que un lector de pantalla anuncie cada paso.
+  requestAnimationFrame(() => $('#trial-title').focus());
+}
+const trialBtn = (label, onclick, main = false) => el('button', { class: main ? 'primary' : 'ghost', onclick }, label);
+const trialError = (e) => { $('#trial-error').textContent = errText(e); $('#trial-error').hidden = false; };
+function openTrial(d, onlyReport = false) {
+  trial = { d, answers: [], from: document.activeElement, touched: false };
+  ['#trial-card', '#trial-scrim'].forEach((q) => { $(q).classList.remove('closing'); $(q).hidden = false; });
+  if (onlyReport) return trialReport();
+  trialView(`Probar ${d.name}`, [
+    el('p', {}, 'Este componente no está validado. Fly Hub le enviará rojo, verde y azul, y te preguntará qué ves.'),
+    el('p', {}, 'Solo usa el modo directo y no pide guardar nada en su memoria. Aun así hay un riesgo: puede no responder o quedar con un color raro hasta que reinicies el PC.'),
+    el('p', {}, 'Antes de seguir, cierra el programa de luces de su marca.'),
+  ], [trialBtn('Ahora no', closeTrial), trialBtn('Entiendo, probar', () => trialStep(0), true)]);
+}
+async function trialStep(i) {
+  const run = trial;
+  const [name, color] = TRIAL_COLORS[i];
+  for (const b of $('#trial-actions').children) b.disabled = true;
+  run.touched = true;
+  try { await api.testExperimental(run.d.id, color); }
+  catch (e) {
+    if (trial !== run) return;
+    trialView('No se pudo hacer la prueba', [el('p', {}, 'El componente sigue como estaba en Fly Hub.')], [trialBtn('Cerrar', closeTrial), trialBtn('Reintentar', () => trialStep(i), true)]);
+    return trialError(e);
+  }
+  if (trial !== run) return;
+  const answer = (a) => { run.answers[i] = a; if (i < 2) trialStep(i + 1); else trialResult(); };
+  trialView(`¿Se ve ${name}?`, [
+    el('p', { class: 'trial-count' }, `Color ${i + 1} de 3 · ${run.d.name}`),
+    el('div', { class: 'trial-color', style: `--c:${color}`, 'aria-hidden': 'true' }),
+    el('p', {}, `Mira el componente: todas sus luces deberían estar en ${name}.`),
+  ], [trialBtn('No cambió', () => answer('none')), trialBtn('Otro color', () => answer('other')), trialBtn(`Sí, ${name}`, () => answer('ok'), true)]);
+}
+function trialResult() {
+  const { d, answers } = trial;
+  if (answers.every((a) => a === 'ok')) {
+    return trialView('Responde bien', [
+      el('p', {}, 'Puedes controlarlo con un color fijo. Mientras esté en prueba, Fly Hub debe quedar en los iconos ocultos para mantener el color.'),
+      el('p', {}, 'Tu informe nos ayuda a validarlo para todos.'),
+    ], [trialBtn('Ver informe', trialReport), trialBtn(d.writable ? 'Seguir usándolo' : 'Activar', async () => { if (d.writable || await setTrial(d, true)) closeTrial(); }, true)]);
+  }
+  if (d.writable) setTrial(d, false);
+  trialView('Todavía no es compatible', [
+    el('p', {}, 'Fly Hub lo deja en solo lectura. Si quedó con un color de prueba, reinicia el PC o usa el programa de su marca.'),
+    el('p', {}, 'Con tu informe podemos revisar qué falta.'),
+  ], [trialBtn('Cerrar', closeTrial), trialBtn('Ver informe', trialReport, true)]);
+}
+async function trialReport() {
+  const run = trial;
+  const passed = run.answers.length === 3 && run.answers.every((a) => a === 'ok');
+  let text;
+  try { text = await api.compatReport(run.d.id, run.answers); }
+  catch (e) { if (trial === run) { trialView('No se pudo crear el informe', [], [trialBtn('Cerrar', closeTrial, true)]); trialError(e); } return; }
+  if (trial !== run) return;
+  const box = el('textarea', { class: 'trial-report', readonly: true, rows: 10, spellcheck: 'false', 'aria-label': 'Informe de compatibilidad' });
+  box.value = text;
+  const copy = trialBtn('Copiar informe', () => { box.select(); copy.textContent = document.execCommand('copy') ? 'Copiado' : 'Usa Ctrl+C para copiar'; }, !passed || run.d.writable);
+  trialView('Informe de compatibilidad', [
+    el('p', {}, 'No incluye tu nombre ni números de serie, y Fly Hub no lo envía. Si quieres compartirlo, cópialo y pégalo en «Informe de compatibilidad» de GitHub. Ahí será público.'),
+    box,
+  ], [copy, trialBtn('Abrir GitHub', () => api.openReportPage().catch(trialError)),
+    passed && !run.d.writable ? trialBtn('Activar', async () => { if (await setTrial(run.d, true)) closeTrial(); }, true) : null].filter(Boolean));
+}
+function closeTrial() {
+  const run = trial;
+  if (!run) return;
+  trial = null;
+  closeAnimated($('#trial-card'), $('#trial-scrim'));
+  // Si ya estaba activado, la prueba le cambió el color: se vuelve a poner el suyo.
+  if (run.touched && run.d.writable) commit({ clearScene: false });
+  const row = document.querySelector(`.device[data-id="${CSS.escape(run.d.id)}"] .dev-row`);
+  if (run.from && run.from.isConnected) run.from.focus(); else if (row) row.focus();
+}
+function wireTrial() {
+  ['#trial-close', '#trial-scrim'].forEach((q) => $(q).addEventListener('click', closeTrial));
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && trial) { e.stopImmediatePropagation(); closeTrial(); } });
+}
 // ---------- PawnIO ----------
 // Solo se descarga cuando la persona lo pide. El instalador es el oficial del autor, con sus avisos.
 const PAW_TITLES = { ready: 'Instalar PawnIO', download: 'Descargando PawnIO', install: 'Termina en el instalador de PawnIO', error: 'PawnIO no quedó instalado' };
@@ -1110,7 +1235,7 @@ async function runPawnio() {
   if (!$('#wizard').hidden) return runWizard();
   // El motor se abre de nuevo, ya con PawnIO, y se retoma lo que estaba puesto.
   try {
-    devices = await api.scan(() => {});
+    devices = await scanAll(() => {});
     renderAll();
     const plan = buildPlan();
     if (plan.items.length) await api.apply(plan);
@@ -1141,7 +1266,7 @@ let pendingUpdate = null;
 let lastCheck = 0;
 const CHECK_EVERY = 15 * 60e3;
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
-const updating = () => !$('#update-card').hidden || !$('#pawnio-card').hidden;
+const updating = () => !$('#update-card').hidden || !$('#pawnio-card').hidden || !!trial;
 // Busca una versión nueva y muestra el botón. Devuelve false si no se pudo revisar (sin conexión).
 async function checkUpdates({ hidden = false } = {}) {
   if (updating()) return true;
@@ -1227,7 +1352,7 @@ async function runUpdate() {
 // Con una ventana abierta (Ajustes o Actualización), Tab recorre solo sus controles.
 function trapFocus(e) {
   if (e.key !== 'Tab') return;
-  const box = ['#pawnio-card', '#update-card', '#settings'].map((q) => $(q)).find((n) => !n.hidden && !n.classList.contains('closing'));
+  const box = ['#trial-card', '#pawnio-card', '#update-card', '#settings'].map((q) => $(q)).find((n) => !n.hidden && !n.classList.contains('closing'));
   if (!box) return;
   const items = [...box.querySelectorAll('button,[href],input,select,textarea,[tabindex]:not([tabindex="-1"])')]
     .filter((n) => !n.disabled && n.offsetParent !== null);
@@ -1270,6 +1395,7 @@ function wire() {
     $('#loader-text').textContent = text;
     $('.title-chip').dataset.state = state;
   });
+  wireTrial();
   wirePawnio();
   wireSettings();
   wireUpdates();
@@ -1295,7 +1421,7 @@ async function migrate() {
 async function bootApply() {
   if (!settings.firstRunDone) return api.bootFinish(false);
   // Aunque la búsqueda falle se revisa si hay versión nueva: puede ser justo la que lo arregla.
-  devices = await api.scan(() => {}).catch(() => []);
+  devices = await scanAll(() => {}).catch(() => []);
   const plan = buildPlan();
   if (plan.items.length) await api.apply(plan).catch(() => {});
   const show = settings.app.showOnStartup && devices.length > 0;
@@ -1314,6 +1440,7 @@ async function bootApply() {
   settings = (await api.loadSettings().catch(() => null)) || freshSettings();
   await migrate();
   api.setTrayMode(settings.app.trayMode);
+  await sendTrials().catch(() => {});
   updateCloseLabel();
   if (await api.bootMode().catch(() => false)) return bootApply();
   if (!settings.firstRunDone) return runWizard();

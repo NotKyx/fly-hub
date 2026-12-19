@@ -406,6 +406,16 @@ details.advanced[open] summary svg{transform:rotate(180deg)}
 #pawnio-card{gap:12px}
 .paw-text{display:grid;gap:10px;font-size:14px;line-height:1.55;color:var(--muted);text-wrap:pretty}
 .paw-text p{margin:0}
+/* Componentes en prueba */
+.trial-body{width:100%;display:grid;gap:10px;font-size:14px;line-height:1.55;color:var(--muted);text-wrap:pretty}
+.trial-body p{margin:0}
+.trial-count{font-size:13px}
+.trial-color{height:56px;border-radius:10px;background:var(--c);border:1px solid var(--line)}
+.trial-report{width:100%;resize:none;padding:12px 14px;font:12px/1.5 Consolas,monospace;color:var(--ink);background:rgba(6,24,30,.45);border:1px solid var(--line);border-radius:10px}
+.trial-error{margin:0;font-size:13px;color:var(--danger)}
+.trial-actions{flex-wrap:wrap}
+#trial-title:focus{outline:none}
+.trial-links{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
 #pawnio-card:not([data-stage=ready]) .paw-text,#pawnio-card[data-stage=done] .upd-actions,#pawnio-card[data-stage=done] .upd-close{display:none}
 .foot-note .ghost{display:flex;margin-top:10px}
 .update-pill::after{content:"";position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none;animation:pillShine 2.4s 1s ease-in-out 3}

@@ -22,6 +22,7 @@ Archivos principales del núcleo:
 - `openrgb/`: cliente del protocolo de OpenRGB y servidor simulado.
 - `devices.rs`: lista de componentes y decisión de cuáles aceptan cambios.
 - `apply.rs`, `zones.rs`, `asrock.rs`: efectos, animaciones, zonas y particularidades de cada marca.
+- `report.rs`: informe de compatibilidad, sin número de serie ni ruta del dispositivo.
 - `settings.rs`: configuración en `%APPDATA%\FlyHub`, con escritura atómica y copia de respaldo.
 - `legacy.rs`: importa los colores de Fly Hub 3.
 
@@ -67,6 +68,12 @@ En la vista de la interfaz, `?pawnio=falta`, `?pawnio=cancela` y `?pawnio=error`
 No se incluye en el instalador: [su autor indica](https://github.com/namazso/PawnIO.Modules/issues/165) que no se puede distribuir combinado con OpenRGB. `src-tauri/src/pawnio.rs` lo descarga cuando la persona lo pide y abre el instalador oficial sin modo silencioso.
 
 Para pasar a una versión nueva, pruébala con OpenRGB y cambia en ese archivo la versión, la dirección, el tamaño y la huella SHA-256.
+
+## Componentes en prueba
+
+`can_try` (`devices.rs`) decide qué componente sin validar se puede probar, y `apply_experimental` (`apply.rs`) es la única vía para escribirle: modo directo y un color, sin guardar. La interfaz recuerda los activados en `settings.experimental`, y el núcleo rechaza los que no cumplan la regla aunque estén en esa lista.
+
+Para validar una familia, reúne informes de varias personas con el mismo modelo, agrégala en `allows_writes` y suma una muestra anónima a las pruebas.
 
 ## App completa con motor simulado
 

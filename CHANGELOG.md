@@ -4,6 +4,9 @@ Fly Hub está en pruebas y mejora constante. Aquí se anota lo que cambia en cad
 
 ## Próxima versión
 
+- Más marcas: los componentes USB sin validar (ventiladores, placas ASUS, Cooler Master y otros) se pueden probar con tres colores y activar con un color fijo. Fly Hub nunca pide guardar nada en su memoria.
+- Informe de compatibilidad sin números de serie, para copiar y enviar solo si quieres.
+- Las memorias y gráficas sin validar, y los componentes MSI, siguen en solo lectura.
 - Ajustes ya no muestra la palabra «null» junto a tus colores favoritos.
 - Los nombres largos de componentes ya no se montan sobre su estado en ventanas pequeñas.
 

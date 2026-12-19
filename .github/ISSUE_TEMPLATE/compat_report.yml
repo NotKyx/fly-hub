@@ -1,0 +1,35 @@
+name: Informe de compatibilidad
+description: Cuéntanos cómo respondió un componente que probaste en Fly Hub.
+title: "[Compatibilidad]: "
+labels: [enhancement]
+body:
+  - type: textarea
+    id: report
+    attributes:
+      label: Informe de Fly Hub
+      description: En Fly Hub, abre el componente, elige Ver informe y luego Copiar informe. Pégalo aquí.
+      render: text
+    validations:
+      required: true
+  - type: dropdown
+    id: hidden
+    attributes:
+      label: Al dejar Fly Hub en los iconos ocultos, ¿se mantuvo el color?
+      options:
+        - "Sí, se mantuvo"
+        - "No, se perdió"
+        - "No lo probé"
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Qué viste
+      description: Por ejemplo, si cambió solo una parte o qué color apareció. Una foto ayuda.
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacidad
+      options:
+        - label: Revisé el informe y no incluye datos personales.
+          required: true

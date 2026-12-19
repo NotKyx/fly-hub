@@ -232,3 +232,65 @@ fn corsair_native_rain_is_written_once_like_fly_hub_3() {
     // Direct/Custom nunca se ofrecen como efecto propio.
     assert!(configure_native(corsair, &NativeLook { mode: "Direct".into(), colors: vec![], direction: None }, 100, 50).is_none());
 }
+
+#[test]
+fn only_safe_unvalidated_devices_can_be_tried() {
+    let all = fixtures();
+    let tryable: Vec<bool> = devices::build(&all).iter().map(|d| d.experimental).collect();
+    assert_eq!(tryable, [false, false, false, false, true, false], "los validados no son experimentales");
+
+    let base = all[OTHER as usize].clone();
+    let refused = |why: &str, edit: &dyn Fn(&mut Controller)| {
+        let mut c = base.clone();
+        edit(&mut c);
+        assert!(!devices::can_try(&c), "{why}");
+    };
+    refused("placa MSI", &|c| { c.kind = 0; c.vendor = "MSI".into(); });
+    refused("MSI solo por el nombre", &|c| c.name = "MS-7C00".into());
+    refused("RAM", &|c| c.kind = 1);
+    refused("bus I2C", &|c| c.location = "I2C: i801, address 0x40".into());
+    refused("red", &|c| c.location = "IP: 192.168.0.2".into());
+    refused("sin LED", &|c| c.colors.clear());
+    refused("sin modo directo", &|c| c.modes.retain(|m| m.name != "Direct"));
+    refused("guarda con cada cambio", &|c| c.modes[0].flags |= flyhub_lib::openrgb::parser::flags::AUTOMATIC_SAVE);
+}
+
+#[test]
+fn experimental_writes_use_direct_mode_and_never_save() {
+    use flyhub_lib::apply::apply_experimental;
+    use flyhub_lib::openrgb::parser::{flags, Rgb};
+    let mut all = fixtures();
+    // Aunque el modo anuncie guardado manual, en prueba no se guarda.
+    all[OTHER as usize].modes[0].flags |= flags::MANUAL_SAVE;
+    let s = MockServer::start(all).unwrap();
+    let mut cl = Client::connect(s.addr).unwrap();
+    let c = cl.controller(OTHER).unwrap();
+    apply_experimental(&mut cl, OTHER, &c, Rgb { r: 255, g: 0, b: 0 }, 100).unwrap();
+    cl.controller_count().unwrap();
+    let w = s.writes();
+    assert_eq!(w.iter().map(|x| x.kind).collect::<Vec<_>>(), [p::UPDATE_MODE, p::UPDATE_LEDS]);
+    assert_eq!(modes_used(&c, &w), ["Direct"]);
+    assert!(s.state.lock().unwrap()[OTHER as usize].colors.iter().all(|x| (x.r, x.g, x.b) == (255, 0, 0)));
+
+    let ram = cl.controller(CORSAIR).unwrap();
+    assert!(apply_experimental(&mut cl, CORSAIR, &ram, Rgb::BLACK, 100).is_err());
+    cl.controller_count().unwrap();
+    assert_eq!(s.writes().len(), 2, "lo que no se puede probar no recibe nada");
+}
+
+#[test]
+fn report_has_no_personal_identifiers() {
+    use flyhub_lib::report::{build, Answer};
+    let mut c = fixtures().swap_remove(OTHER as usize);
+    c.serial = "SERIE123".into();
+    c.name = "Controlador SERIE123".into();
+    c.location = r"HID: \\?\HID#VID_1A2B&PID_3C4D&MI_00#8&instancia&0&0000#{guid}".into();
+    let text = build(&c, &[Answer::Ok, Answer::Other, Answer::None]);
+    assert!(text.contains("Conexión: HID 1a2b:3c4d"), "{text}");
+    assert!(text.contains("Rojo: se vio bien") && text.contains("Verde: se vio otro color") && text.contains("Azul: no cambió"));
+    for private in ["SERIE123", "instancia", "guid"] {
+        assert!(!text.contains(private), "{private} en:\n{text}");
+    }
+    c.location = "IP: 192.168.0.2".into();
+    assert!(!build(&c, &[]).contains("192.168"));
+}

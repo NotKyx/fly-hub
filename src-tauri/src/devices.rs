@@ -24,6 +24,8 @@ pub struct Device {
     /// Placa ASRock Polychrome USB: cada zona recibe su efecto oficial por USB y lo corre la
     /// propia placa (como Fly Hub 3), en vez de animarlo Fly Hub.
     pub hardware_zones: bool,
+    /// Sin validar, pero la persona puede probarlo y activarlo por su cuenta (ver `can_try`).
+    pub experimental: bool,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
@@ -112,6 +114,17 @@ pub fn allows_writes(c: &Controller) -> bool {
     kind == "ram" && (has(&maker, "XPG") || has(&maker, "ADATA") || has(&c.name, "ENE DRAM"))
 }
 
+/// Componentes sin validar que se pueden probar con un color fijo. Solo por USB (la RAM y las gráficas
+/// van por buses donde un error es más grave) y solo con modo directo, que no guarda en su memoria.
+/// Las MSI quedan fuera: OpenRGB documenta que su código dañó el controlador RGB de algunas placas.
+pub fn can_try(c: &Controller) -> bool {
+    let text = format!(" {} {} {} ", c.vendor, c.name, c.description);
+    let msi = [" msi ", "micro-star", "mystic light", " ms-7"].iter().any(|t| has(&text, t));
+    let usb = ["HID:", "USB:"].iter().any(|p| c.location.trim_start().starts_with(p));
+    !allows_writes(c) && usb && !msi && c.kind != 1 && !c.colors.is_empty()
+        && !crate::zones::saves_on_every_change(c) && crate::apply::direct_mode(c).is_some()
+}
+
 fn display_name(c: &Controller) -> String {
     if c.name.eq_ignore_ascii_case("ENE DRAM") {
         return "Memoria XPG (ENE)".into();
@@ -154,6 +167,7 @@ pub fn build(controllers: &[Controller]) -> Vec<Device> {
         animatable: allows_writes(c) && !crate::zones::saves_on_every_change(c),
         native_modes: native_modes(c),
         hardware_zones: allows_writes(c) && crate::zones::supports_zones(c) && crate::asrock::hid_path(&c.location).is_some(),
+        experimental: can_try(c),
     }).collect();
     // Los nombres antiguos no distinguían el segundo bus. Si hay un componente en la misma dirección
     // de los dos, el del primero conserva el identificador de siempre y el otro usa el completo.
