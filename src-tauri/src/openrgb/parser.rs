@@ -54,6 +54,9 @@ pub struct Zone {
     pub name: String,
     pub start: usize,
     pub leds: usize,
+    /// Límites que acepta el controlador. Iguales = el tamaño es fijo.
+    pub leds_min: usize,
+    pub leds_max: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -114,12 +117,12 @@ pub fn parse_controller(payload: &[u8], version: u32) -> Result<Controller, Orgb
     for _ in 0..zone_count {
         let zname = r.string()?;
         let _ztype = r.u32()?;
-        let _min = r.u32()?;
-        let _max = r.u32()?;
+        let leds_min = r.u32()? as usize;
+        let leds_max = r.u32()? as usize;
         let leds = r.u32()? as usize;
         let matrix = r.u16()?;
         r.skip(matrix.into())?;
-        zones.push(Zone { name: if zname.trim().is_empty() { "Zona".into() } else { zname }, start, leds });
+        zones.push(Zone { name: if zname.trim().is_empty() { "Zona".into() } else { zname }, start, leds, leds_min, leds_max });
         start += leds;
     }
 

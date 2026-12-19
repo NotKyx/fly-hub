@@ -1,5 +1,6 @@
 pub mod apply;
 pub mod asrock;
+pub mod channels;
 pub mod devices;
 pub mod engine;
 pub mod legacy;
@@ -60,6 +61,13 @@ struct Failure {
 }
 
 #[derive(Serialize)]
+struct ChannelResult {
+    devices: Vec<Device>,
+    /// Canales que el controlador no dejó en el número pedido.
+    rejected: Vec<String>,
+}
+
+#[derive(Serialize)]
 struct ApplyResult {
     applied: usize,
     failures: Vec<Failure>,
@@ -93,6 +101,7 @@ fn refresh(core: &mut Core, addr: std::net::SocketAddr) -> Result<Vec<Device>, S
             if !keys.iter().any(|k| c.name.to_lowercase().contains(k)) {
                 d.writable = false;
                 d.experimental = false;
+                d.channels.clear();
             }
         }
     }
@@ -264,6 +273,28 @@ async fn test_experimental(app: AppHandle, device_id: String, color: String) -> 
         apply::apply_experimental(&mut cl, e.index, &e.controller, color, 100).map_err(|e| e.to_string())?;
         // Espera a que el motor procese el cambio; si se cerró, falla aquí y no en la próxima orden.
         cl.controller_count().map(|_| ()).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Cuántos LED hay conectados en cada canal. Solo en componentes que se podrían probar.
+#[tauri::command]
+async fn set_channel_leds(app: AppHandle, device_id: String, sizes: Vec<channels::Size>) -> Result<ChannelResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let mut core = state.0.lock().map_err(|_| "Estado interno no disponible.")?;
+        let (addr, started) = engine(&mut core).ensure()?;
+        if started || core.devices.is_empty() {
+            refresh(&mut core, addr)?;
+        }
+        let e = core.devices.iter().find(|e| e.device.id == device_id).ok_or("El componente ya no está conectado.")?;
+        if e.device.channels.is_empty() {
+            return Err("A este componente no se le puede indicar cuántos LED tiene.".into());
+        }
+        let mut cl = Client::connect(addr).map_err(|e| e.to_string())?;
+        let rejected = channels::resize(&mut cl, e.index, &e.controller, &sizes)?;
+        Ok(ChannelResult { devices: refresh(&mut core, addr)?, rejected })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -620,7 +651,7 @@ pub fn run() {
             check_update, install_update, install_pawnio, legacy_import, environment_info,
             boot_mode, boot_finish, window_minimize, window_hide, window_show, window_visible,
             set_tray_mode, start_with_windows, set_start_with_windows, legacy_app_settings,
-            set_experimental, test_experimental, compat_report, open_report_page
+            set_experimental, test_experimental, set_channel_leds, compat_report, open_report_page
         ])
         .on_window_event(|window, event| match event {
             // Con la bandeja activada, cerrar oculta la ventana (los efectos siguen); si no, sale.

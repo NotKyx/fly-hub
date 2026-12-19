@@ -2,6 +2,11 @@
 
 Fly Hub está en pruebas y mejora constante. Aquí se anota lo que cambia en cada versión.
 
+## Próxima versión
+
+- Los controladores de ventiladores y tiras que aparecían con 0 LED ya se pueden configurar: indica cuántos hay en cada canal y después haz la prueba de tres colores. El ajuste se recuerda al reiniciar.
+- El informe de compatibilidad indica cuántos LED admite cada canal.
+
 ## 4.3.0 · 19 de diciembre de 2026
 
 - Más marcas: los componentes USB sin validar (ventiladores, placas ASUS, Cooler Master y otros) se pueden probar con tres colores y activar con un color fijo. Fly Hub nunca pide guardar nada en su memoria.

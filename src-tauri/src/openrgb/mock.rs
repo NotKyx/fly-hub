@@ -3,6 +3,7 @@
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
@@ -20,6 +21,8 @@ pub struct MockServer {
     pub addr: SocketAddr,
     pub log: Arc<Mutex<Vec<Packet>>>,
     pub state: Arc<Mutex<Vec<Controller>>>,
+    /// Como un controlador que no acepta el tamaño pedido: OpenRGB no avisa.
+    pub ignore_resize: Arc<AtomicBool>,
 }
 
 impl MockServer {
@@ -28,27 +31,28 @@ impl MockServer {
         let addr = listener.local_addr()?;
         let log = Arc::new(Mutex::new(Vec::new()));
         let state = Arc::new(Mutex::new(controllers));
-        let (l2, s2) = (log.clone(), state.clone());
+        let ignore_resize = Arc::new(AtomicBool::new(false));
+        let (l2, s2, i2) = (log.clone(), state.clone(), ignore_resize.clone());
         thread::spawn(move || {
             for stream in listener.incoming().flatten() {
-                let (l3, s3) = (l2.clone(), s2.clone());
+                let (l3, s3, i3) = (l2.clone(), s2.clone(), i2.clone());
                 thread::spawn(move || {
-                    let _ = serve(stream, l3, s3);
+                    let _ = serve(stream, l3, s3, i3);
                 });
             }
         });
-        Ok(MockServer { addr, log, state })
+        Ok(MockServer { addr, log, state, ignore_resize })
     }
 
-    /// Paquetes de escritura recibidos (cambios de modo, LEDs y guardados).
+    /// Paquetes de escritura recibidos (tamaño de zonas, modos, LEDs y guardados).
     pub fn writes(&self) -> Vec<Packet> {
         self.log.lock().unwrap().iter()
-            .filter(|x| matches!(x.kind, p::UPDATE_LEDS | p::UPDATE_MODE | p::SAVE_MODE | p::SET_CUSTOM_MODE))
+            .filter(|x| matches!(x.kind, p::RESIZE_ZONE | p::UPDATE_LEDS | p::UPDATE_MODE | p::SAVE_MODE | p::SET_CUSTOM_MODE))
             .cloned().collect()
     }
 }
 
-fn serve(mut s: TcpStream, log: Arc<Mutex<Vec<Packet>>>, state: Arc<Mutex<Vec<Controller>>>) -> std::io::Result<()> {
+fn serve(mut s: TcpStream, log: Arc<Mutex<Vec<Packet>>>, state: Arc<Mutex<Vec<Controller>>>, ignore_resize: Arc<AtomicBool>) -> std::io::Result<()> {
     let mut version = 0u32;
     loop {
         let mut h = [0u8; 16];
@@ -72,6 +76,22 @@ fn serve(mut s: TcpStream, log: Arc<Mutex<Vec<Packet>>>, state: Arc<Mutex<Vec<Co
                 let c = state.lock().unwrap().get(device as usize).cloned();
                 if let Some(c) = c {
                     reply(&mut s, device, kind, &encode_controller(&c, version))?;
+                }
+            }
+            // Como OpenRGB 1.1: ignora en silencio lo que no puede hacer y no comprueba los límites.
+            p::RESIZE_ZONE if body.len() == 8 && !ignore_resize.load(Ordering::Relaxed) => {
+                let zone = u32::from_le_bytes(body[..4].try_into().unwrap()) as usize;
+                let leds = u32::from_le_bytes(body[4..].try_into().unwrap()) as usize;
+                if let Some(c) = state.lock().unwrap().get_mut(device as usize) {
+                    if let Some(z) = c.zones.get_mut(zone).filter(|z| z.leds_min != z.leds_max) {
+                        z.leds = leds;
+                        let mut start = 0;
+                        for z in &mut c.zones {
+                            z.start = start;
+                            start += z.leds;
+                        }
+                        c.colors.resize(start, Rgb::BLACK);
+                    }
                 }
             }
             p::UPDATE_LEDS => {
@@ -112,7 +132,7 @@ pub fn encode_controller(c: &Controller, version: u32) -> Vec<u8> {
     b.extend_from_slice(&(c.zones.len() as u16).to_le_bytes());
     for z in &c.zones {
         write_string(&mut b, &z.name).unwrap();
-        for v in [1u32, z.leds as u32, z.leds as u32, z.leds as u32] {
+        for v in [1u32, z.leds_min as u32, z.leds_max as u32, z.leds as u32] {
             b.extend_from_slice(&v.to_le_bytes());
         }
         b.extend_from_slice(&0u16.to_le_bytes());
@@ -144,7 +164,7 @@ pub fn mode(name: &str, value: u32, flags: u32, color_mode: u32, colors: usize) 
 fn controller(kind: u32, name: &str, vendor: &str, location: &str, modes: Vec<Mode>, zones: &[(&str, usize)]) -> Controller {
     let mut start = 0;
     let zones: Vec<Zone> = zones.iter().map(|(n, l)| {
-        let z = Zone { name: (*n).into(), start, leds: *l };
+        let z = Zone { name: (*n).into(), start, leds: *l, leds_min: *l, leds_max: *l };
         start += l;
         z
     }).collect();
@@ -155,7 +175,17 @@ fn controller(kind: u32, name: &str, vendor: &str, location: &str, modes: Vec<Mo
     }
 }
 
-/// Seis dispositivos parecidos a los del PC de pruebas (ASRock, Gigabyte, XPG ×2, Corsair y uno sin validar).
+/// Controlador ARGB sin validar cuyos canales llegan con 0 LED: hay que indicarlos para probarlo.
+pub fn argb_hub() -> Controller {
+    let mut c = controller(11, "Controlador ARGB", "Generic", "HID: \\\\?\\hid#vid_1234&pid_0002",
+        vec![mode("Direct", 0, f::PER_LED_COLOR, cm::PER_LED, 0)],
+        &[("Channel 1", 0), ("Channel 2", 0)]);
+    for z in &mut c.zones {
+        z.leds_max = 120;
+    }
+    c
+}
+
 /// Componentes inventados para probar reglas generales. Los datos reales del PC de
 /// desarrollo están en `tests/fixtures/controllers` y se prueban en `tests/controllers.rs`.
 pub fn demo_controllers() -> Vec<Controller> {

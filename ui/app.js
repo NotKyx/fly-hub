@@ -91,7 +91,17 @@ let selected = { id: null, zone: null };
 // Componentes sin validar que se probaron y activaron. El núcleo los reconoce aparte de los compatibles.
 const inTrial = (d) => !!(d.experimental && settings.experimental && settings.experimental[d.id]);
 const markTrials = (list) => { for (const d of list) if (d.experimental) d.writable = inTrial(d); return list; };
-const scanAll = async (onDevice) => markTrials(await api.scan(onDevice));
+const scanAll = async (onDevice) => markTrials(await restoreChannels(await api.scan(onDevice)));
+// OpenRGB recuerda los LED de cada canal. Si los perdió (vuelven a estar en 0), se usa la copia de Fly Hub.
+async function restoreChannels(list) {
+  for (const { id } of list.filter((d) => d.channels && d.channels.length)) {
+    const saved = (settings.channels || {})[id] || {};
+    const sizes = list.find((d) => d.id === id)?.channels.filter((c) => c.leds === 0 && saved[c.zone] > 0).map((c) => ({ zone: c.zone, leds: saved[c.zone] })) || [];
+    if (!sizes.length) continue;
+    try { list = (await api.setChannelLeds(id, sizes)).devices; } catch { /* sigue en 0: se puede indicar a mano */ }
+  }
+  return list;
+}
 const sendTrials = () => api.setExperimental(Object.keys(settings.experimental || {}));
 const clone = (o) => JSON.parse(JSON.stringify(o));
 const defaultApp = () => ({ showOnStartup: true, trayMode: true, autoUpdate: true });
@@ -247,10 +257,11 @@ function snapshot() {
 function change(fn) { snapshot(); fn(); commit(); }
 function undo() {
   if (!undoStack.length) return;
-  // Activar o quitar un componente en prueba no es parte del estilo.
-  const { experimental } = settings;
+  // Activar o quitar un componente en prueba, o sus LED por canal, no es parte del estilo.
+  const { experimental, channels } = settings;
   settings = undoStack.pop();
   settings.experimental = experimental;
+  settings.channels = channels;
   commit({ clearScene: false });
 }
 const errText = (e) => (typeof e === 'string' ? e : e && e.message) || 'Algo falló al hablar con el motor.';
@@ -676,9 +687,11 @@ function deviceDetail(d, c) {
   if (!d.writable) {
     box.append(el('p', { class: 'ro-note' }, d.experimental
       ? 'Todavía no está validado, así que Fly Hub no le envía cambios. Puedes probarlo con tres colores y activarlo si responde bien.'
+      : hasChannels(d) ? 'A este controlador le falta saber cuántos LED tiene conectados. Indícalo y después podrás probarlo con tres colores.'
       : 'Fly Hub lo detecta, pero todavía no puede cambiar sus luces de forma segura. No le envía cambios.'),
     el('div', { class: 'trial-links' },
       d.experimental ? el('button', { class: 'ghost small', onclick: () => openTrial(d) }, 'Probar este componente') : null,
+      channelsButton(d),
       el('button', { class: 'ghost small', onclick: () => openTrial(d, true) }, 'Ver informe')));
     return box;
   }
@@ -711,6 +724,7 @@ function deviceDetail(d, c) {
     box.append(el('p', { class: 'ro-note' }, 'En prueba: solo color fijo, sin guardar en su memoria. Fly Hub debe quedar en los iconos ocultos para mantenerlo.'),
       el('div', { class: 'trial-links' },
         el('button', { class: 'ghost small', onclick: () => openTrial(d) }, 'Repetir la prueba'),
+        channelsButton(d),
         el('button', { class: 'ghost small', onclick: () => setTrial(d, false) }, 'Dejar de usar')));
     return box;
   }
@@ -845,7 +859,7 @@ async function renderSettings() {
     ['Permisos de administrador', env.elevated ? 'Sí' : 'No: la RAM puede no aparecer'],
     ['PawnIO (acceso a RAM y placa)', pawnioText(env)],
     ['Motor', $('#engine-status').textContent],
-    ...devices.map((d) => [d.name, d.experimental ? (d.writable ? 'En prueba' : 'Solo lectura · se puede probar') : !d.writable ? 'Solo lectura' : [d.zoneStudio ? 'Por zonas' : null, d.animatable ? 'Animable' : 'Sin animaciones (guarda en su memoria)'].filter(Boolean).join(' · ')]),
+    ...devices.map((d) => [d.name, d.experimental ? (d.writable ? 'En prueba' : 'Solo lectura · se puede probar') : hasChannels(d) ? 'Solo lectura · falta indicar sus LED' : !d.writable ? 'Solo lectura' : [d.zoneStudio ? 'Por zonas' : null, d.animatable ? 'Animable' : 'Sin animaciones (guarda en su memoria)'].filter(Boolean).join(' · ')]),
   ];
   $('#diag').replaceChildren(...rows.flatMap(([k, v]) => [el('dt', {}, k), el('dd', {}, v)]));
   $('#set-pawnio').hidden = env.pawnio !== false;
@@ -1180,6 +1194,61 @@ async function trialReport() {
     box,
   ], [copy, trialBtn('Abrir GitHub', () => api.openReportPage().catch(trialError)),
     passed && !run.d.writable ? trialBtn('Activar', async () => { if (await setTrial(run.d, true)) closeTrial(); }, true) : null].filter(Boolean));
+}
+// ---------- LED por canal ----------
+// Muchos controladores ARGB no saben cuántos LED tienen conectados y llegan con 0.
+const hasChannels = (d) => !!(d.channels && d.channels.length);
+const channelName = (c) => c.name.replace(/^channel\b/i, 'Canal');
+const channelsButton = (d) => hasChannels(d) ? el('button', { class: 'ghost small', onclick: () => openChannels(d) }, d.experimental ? 'LED por canal' : 'Indicar LED por canal') : null;
+function openChannels(d) {
+  trial = { d, answers: [], from: document.activeElement, touched: false };
+  ['#trial-card', '#trial-scrim'].forEach((q) => { $(q).classList.remove('closing'); $(q).hidden = false; });
+  const run = trial;
+  const rows = d.channels.map((ch, i) => ({ ch, input: el('input', { id: `ch-${i}`, type: 'number', inputmode: 'numeric', min: ch.min, max: ch.max, step: 1, value: ch.leds,
+    'aria-describedby': `ch-${i}-range trial-error`, oninput: (e) => { e.target.removeAttribute('aria-invalid'); $('#trial-error').hidden = true; } }) }));
+  const save = trialBtn('Guardar', async () => {
+    const bad = rows.find(({ ch, input }) => {
+      const n = Number(input.value);
+      return input.value.trim() === '' || !Number.isInteger(n) || (n !== ch.leds && (n < ch.min || n > ch.max));
+    });
+    if (bad) {
+      bad.input.setAttribute('aria-invalid', 'true');
+      trialError(`${channelName(bad.ch)}: escribe un número entero entre ${bad.ch.min} y ${bad.ch.max}.`);
+      return bad.input.focus();
+    }
+    const sizes = rows.map(({ ch, input }) => ({ zone: ch.zone, leds: Number(input.value) }));
+    save.disabled = true;
+    $('#trial-error').hidden = true;
+    let res;
+    try { res = await api.setChannelLeds(d.id, sizes); }
+    catch (e) { save.disabled = false; if (trial === run) trialError(e); else toast(errText(e)); return; }
+    devices = markTrials(res.devices);
+    const now = devices.find((x) => x.id === d.id);
+    // Se guarda lo que quedó de verdad en el controlador, no lo que se pidió.
+    if (now) (settings.channels ||= {})[d.id] = Object.fromEntries(now.channels.map((c) => [c.zone, c.leds]));
+    saveSettings();
+    // En prueba y activo: los LED nuevos reciben su color.
+    if (now && now.writable) commit({ clearScene: false }); else renderAll();
+    if (trial !== run) return;
+    if (res.rejected.length) {
+      if (now) openChannels(now);
+      trial.from = run.from;
+      return trialError(`El controlador no aceptó todo: ${res.rejected.join(', ')}.`);
+    }
+    if (now && now.experimental && !now.writable) {
+      trial.d = now;
+      return trialView('LED guardados', [el('p', {}, `Ya puedes probar ${now.name} con tres colores para saber si responde bien.`)],
+        [trialBtn('Ahora no', closeTrial), trialBtn('Probar ahora', () => { const { from } = run; openTrial(now); trial.from = from; }, true)]);
+    }
+    closeTrial();
+    toast('LED por canal guardados.');
+  }, true);
+  trialView('LED por canal', [
+    el('p', {}, `Indica cuántos LED hay conectados en cada canal de ${d.name}. Si un canal tiene varios ventiladores o tiras en cadena, suma todos. Deja en 0 los que no uses.`),
+    el('div', { class: 'ch-list' }, rows.map(({ ch, input }, i) => el('div', { class: 'ch-row' },
+      el('label', { for: `ch-${i}` }, channelName(ch)), el('span', { class: 'ch-range', id: `ch-${i}-range` }, `de ${ch.min} a ${ch.max}`), input))),
+    el('p', {}, 'El número aparece en la caja o en la web del fabricante. Se guarda en este PC, y algunos controladores también lo guardan en su memoria.'),
+  ], [trialBtn('Cancelar', closeTrial), save]);
 }
 function closeTrial() {
   const run = trial;

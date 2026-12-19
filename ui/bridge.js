@@ -19,6 +19,7 @@
     apply: (plan) => invoke('apply_plan', { plan }),
     setExperimental: (ids) => invoke('set_experimental', { ids }),
     testExperimental: (deviceId, color) => invoke('test_experimental', { deviceId, color }),
+    setChannelLeds: (deviceId, sizes) => invoke('set_channel_leds', { deviceId, sizes }),
     compatReport: (deviceId, answers) => invoke('compat_report', { deviceId, answers }),
     openReportPage: () => invoke('open_report_page'),
     onEngine: (cb) => listen('engine-status', cb),
@@ -49,6 +50,8 @@
     { id: 'demo:xpg2', name: 'Memoria XPG (ENE) · 2', vendor: 'XPG / ENE', kind: 'ram', writable: true, zones: ['DRAM'], zoneStudio: false, animatable: true },
     { id: 'demo:gpu', name: 'Tarjeta gráfica Gigabyte', vendor: 'Gigabyte', kind: 'gpu', writable: true, zones: ['GPU Zone'], zoneStudio: false, animatable: true },
     { id: 'demo:fans', name: 'Controlador de ventiladores', vendor: 'Otra marca', kind: 'other', writable: false, experimental: true, zones: ['Canal 1', 'Canal 2'], zoneStudio: false, animatable: false },
+    { id: 'demo:argb', name: 'Controlador ARGB', vendor: 'Otra marca', kind: 'other', writable: false, experimental: false, zones: [], zoneStudio: false, animatable: false,
+      channels: [1, 2, 3].map((n) => ({ zone: n - 1, name: `Channel ${n}`, leds: 0, min: 0, max: 120 })) },
     { id: 'demo:other', name: 'Teclado RGB', vendor: 'Otra marca', kind: 'other', writable: false, zones: ['Teclas'], zoneStudio: false, animatable: false },
     { id: 'demo:asrock', name: 'Placa base ASRock', vendor: 'ASRock', kind: 'board', writable: true,
       zones: ['RGB LED 1 Header', 'RGB LED 2 Header', 'Addressable Header 1', 'Addressable Header 2', 'PCH', 'IO Cover', 'PCB'], zoneStudio: true, animatable: true, hardwareZones: true,
@@ -86,6 +89,16 @@
       return { applied: plan.items.length, failures: [] };
     },
     setExperimental: async () => {},
+    // Como en la app: con algún LED indicado, el componente pasa a poder probarse.
+    setChannelLeds: async (id, sizes) => {
+      await wait(160);
+      const d = demoDevices.find((x) => x.id === id);
+      for (const s of sizes) d.channels.find((c) => c.zone === s.zone).leds = s.leds;
+      d.experimental = d.channels.some((c) => c.leds > 0);
+      d.writable = false;
+      d.zones = d.channels.filter((c) => c.leds > 0).map((c) => c.name);
+      return { devices: demoDevices, rejected: [] };
+    },
     testExperimental: async () => { await wait(160); },
     compatReport: async (id, answers) => {
       const d = demoDevices.find((x) => x.id === id);

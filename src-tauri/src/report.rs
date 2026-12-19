@@ -40,7 +40,10 @@ fn connection(location: &str) -> String {
 pub fn build(c: &Controller, answers: &[Answer]) -> String {
     let or_none = |s: &str| if s.trim().is_empty() { "No reportado".to_string() } else { s.trim().to_string() };
     let modes: Vec<String> = c.modes.iter().map(|m| format!("{} ({:#x}/{})", m.name, m.flags, m.color_mode)).collect();
-    let zones: Vec<String> = c.zones.iter().map(|z| format!("{} ({} LED)", z.name, z.leds)).collect();
+    let zones: Vec<String> = c.zones.iter().map(|z| {
+        let range = if z.leds_min < z.leds_max { format!(", admite {} a {}", z.leds_min, z.leds_max) } else { String::new() };
+        format!("{} ({} LED{range})", z.name, z.leds)
+    }).collect();
     let mut out = vec![
         format!("Informe de compatibilidad de Fly Hub {}", env!("CARGO_PKG_VERSION")),
         format!("Componente: {}", or_none(&c.name)),

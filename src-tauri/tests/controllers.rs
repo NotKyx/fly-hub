@@ -294,3 +294,83 @@ fn report_has_no_personal_identifiers() {
     c.location = "IP: 192.168.0.2".into();
     assert!(!build(&c, &[]).contains("192.168"));
 }
+
+#[test]
+fn led_limits_are_read_from_the_engine() {
+    use flyhub_lib::openrgb::mock::argb_hub;
+    let s = MockServer::start(vec![argb_hub()]).unwrap();
+    let c = Client::connect(s.addr).unwrap().controller(0).unwrap();
+    assert_eq!(c, argb_hub());
+    assert_eq!(c.zones.iter().map(|z| (z.leds, z.leds_min, z.leds_max)).collect::<Vec<_>>(), [(0, 0, 120), (0, 0, 120)]);
+    assert!(fixtures().iter().all(|c| c.zones.iter().all(|z| z.leds_min <= z.leds && z.leds <= z.leds_max)));
+}
+
+#[test]
+fn empty_argb_hub_can_be_tried_after_setting_its_leds() {
+    use flyhub_lib::apply::apply_experimental;
+    use flyhub_lib::channels::{resize, Size};
+    use flyhub_lib::openrgb::{mock::argb_hub, parser::Rgb};
+    let s = MockServer::start(vec![argb_hub()]).unwrap();
+    let mut cl = Client::connect(s.addr).unwrap();
+    let c = cl.controller(0).unwrap();
+    assert!(!devices::can_try(&c));
+    assert_eq!(devices::channels(&c).len(), 2);
+
+    // El primer canal no cambia y no se envía.
+    assert!(resize(&mut cl, 0, &c, &[Size { zone: 0, leds: 0 }, Size { zone: 1, leds: 16 }]).unwrap().is_empty());
+    let w = s.writes();
+    assert_eq!(w.iter().map(|x| (x.kind, x.body.clone())).collect::<Vec<_>>(), [(p::RESIZE_ZONE, vec![1, 0, 0, 0, 16, 0, 0, 0])]);
+
+    // Al volver a conectar sigue configurado, y la prueba pinta los 16.
+    let mut cl = Client::connect(s.addr).unwrap();
+    let c = cl.controller(0).unwrap();
+    assert!(devices::build(std::slice::from_ref(&c))[0].experimental);
+    for color in [Rgb { r: 255, g: 0, b: 0 }, Rgb { r: 0, g: 255, b: 0 }, Rgb { r: 0, g: 0, b: 255 }] {
+        apply_experimental(&mut cl, 0, &c, color, 100).unwrap();
+        cl.controller_count().unwrap();
+        assert_eq!(s.state.lock().unwrap()[0].colors, vec![color; 16]);
+    }
+    assert_eq!(saves(&s.writes()), 0);
+}
+
+#[test]
+fn unsafe_channel_changes_send_nothing() {
+    use flyhub_lib::channels::{resize, Size};
+    use flyhub_lib::openrgb::mock::argb_hub;
+    let refused = |why: &str, sizes: &[(u32, u32)], edit: &dyn Fn(&mut Controller)| {
+        let mut c = argb_hub();
+        edit(&mut c);
+        let s = MockServer::start(vec![c.clone()]).unwrap();
+        let sizes: Vec<Size> = sizes.iter().map(|&(zone, leds)| Size { zone, leds }).collect();
+        assert!(resize(&mut Client::connect(s.addr).unwrap(), 0, &c, &sizes).is_err(), "{why}");
+        assert!(s.writes().is_empty(), "{why}");
+    };
+    refused("más del máximo", &[(0, 8), (1, 121)], &|_| {});
+    refused("menos del mínimo", &[(0, 1)], &|c| { c.zones[0].leds_min = 2; });
+    refused("canal inexistente", &[(2, 8)], &|_| {});
+    refused("canal repetido", &[(0, 8), (0, 9)], &|_| {});
+    refused("canal de tamaño fijo", &[(0, 8)], &|c| c.zones[0].leds_max = 0);
+    refused("más LED de los que caben", &[(0, 40000), (1, 40000)], &|c| c.zones.iter_mut().for_each(|z| z.leds_max = 50000));
+    refused("MSI", &[(0, 8)], &|c| c.vendor = "MSI".into());
+    refused("RAM", &[(0, 8)], &|c| c.kind = 1);
+    refused("bus I2C", &[(0, 8)], &|c| c.location = "I2C: i801, address 0x40".into());
+    refused("validado", &[(0, 8)], &|c| { c.vendor = "ASRock".into(); c.kind = 0; });
+    refused("sin modo directo", &[(0, 8)], &|c| c.modes.clear());
+
+    // La lista cambió de orden: en esa posición ya hay otro componente.
+    let mut other = argb_hub();
+    other.location.push_str("&otro");
+    let s = MockServer::start(vec![other]).unwrap();
+    assert!(resize(&mut Client::connect(s.addr).unwrap(), 0, &argb_hub(), &[Size { zone: 0, leds: 8 }]).is_err());
+    assert!(s.writes().is_empty());
+}
+
+#[test]
+fn channels_the_engine_ignores_are_reported() {
+    use flyhub_lib::channels::{resize, Size};
+    use flyhub_lib::openrgb::mock::argb_hub;
+    let s = MockServer::start(vec![argb_hub()]).unwrap();
+    s.ignore_resize.store(true, std::sync::atomic::Ordering::Relaxed);
+    let rejected = resize(&mut Client::connect(s.addr).unwrap(), 0, &argb_hub(), &[Size { zone: 0, leds: 8 }]).unwrap();
+    assert_eq!(rejected, ["Channel 1 quedó en 0 LED"]);
+}

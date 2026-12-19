@@ -21,6 +21,7 @@ Archivos principales del núcleo:
 - `pawnio.rs`: descarga, comprueba y abre el instalador oficial de PawnIO.
 - `openrgb/`: cliente del protocolo de OpenRGB y servidor simulado.
 - `devices.rs`: lista de componentes y decisión de cuáles aceptan cambios.
+- `channels.rs`: cuántos LED hay en cada canal de un controlador ARGB.
 - `apply.rs`, `zones.rs`, `asrock.rs`: efectos, animaciones, zonas y particularidades de cada marca.
 - `report.rs`: informe de compatibilidad, sin número de serie ni ruta del dispositivo.
 - `settings.rs`: configuración en `%APPDATA%\FlyHub`, con escritura atómica y copia de respaldo.
@@ -74,6 +75,19 @@ Para pasar a una versión nueva, pruébala con OpenRGB y cambia en ese archivo l
 `can_try` (`devices.rs`) decide qué componente sin validar se puede probar, y `apply_experimental` (`apply.rs`) es la única vía para escribirle: modo directo y un color, sin guardar. La interfaz recuerda los activados en `settings.experimental`, y el núcleo rechaza los que no cumplan la regla aunque estén en esa lista.
 
 Para validar una familia, reúne informes de varias personas con el mismo modelo, agrégala en `allows_writes` y suma una muestra anónima a las pruebas.
+
+### LED por canal
+
+Muchos controladores ARGB llegan con 0 LED y `can_try` los descarta. `devices::channels` lista los canales cuyo mínimo y máximo son distintos, solo en componentes que cumplen las demás reglas de `can_try`, y `channels::resize` es la única vía para cambiarlos.
+
+Comprobado en el código de OpenRGB 1.1:
+
+- El mensaje es `RESIZEZONE` (1000), con 8 bytes: posición de la zona y cantidad de LED, ambos de 32 bits. Con el protocolo 3 no hay respuesta: las confirmaciones empiezan en el 6.
+- OpenRGB no comprueba los límites e ignora en silencio las zonas de tamaño fijo. Por eso se valida antes de enviar y se vuelve a leer después. Esa lectura también confirma que ya guardó su archivo, porque atiende los mensajes en orden.
+- Lo guarda en `%APPDATA%\OpenRGB\Configuration.json`, que comparte con cualquier otro OpenRGB del equipo, y lo repite al detectar el componente. Lo olvida si cambian la ubicación, el número de serie, el firmware o los límites.
+- La mayoría de los controladores usa el número solo en OpenRGB. Otros también lo reciben por USB (varios Cooler Master, Corsair Commander Core XT, Razer, JGINYUE, Nollie 1 y GaiZhongGai) y alguno puede guardarlo en su memoria.
+
+La interfaz guarda una copia en `settings.channels`. Solo se usa si un canal vuelve a aparecer en 0.
 
 ## App completa con motor simulado
 

@@ -58,7 +58,9 @@ Si Fly Hub muestra **Probar este componente**, puedes hacer una prueba de tres c
 - Fly Hub debe quedar en los iconos ocultos para mantener el color.
 - Al final puedes copiar un **informe de compatibilidad** sin números de serie. Fly Hub no lo envía: tú decides si lo [compartes](https://github.com/NotKyx/fly-hub/issues/new?template=compat_report.yml).
 
-Los controladores de ventiladores a los que les falte indicar cuántos LED tienen conectados todavía no se pueden probar. Los componentes MSI quedan fuera porque [OpenRGB advierte](https://gitlab.com/CalcProgrammer1/OpenRGB) que su código dañó el controlador de luces de algunas de sus placas.
+Muchos controladores de ventiladores y tiras no saben cuántos LED tienen conectados. En ese caso Fly Hub muestra **Indicar LED por canal**: escribe el número de cada canal y después podrás hacer la prueba. El ajuste se recuerda al reiniciar, y algunos controladores también lo guardan en su propia memoria.
+
+Los componentes MSI quedan fuera porque [OpenRGB advierte](https://gitlab.com/CalcProgrammer1/OpenRGB) que su código dañó el controlador de luces de algunas de sus placas.
 
 ¿Falta el tuyo? [Pídelo aquí](https://github.com/NotKyx/fly-hub/issues/new?template=feature_request.yml).
 

@@ -12,6 +12,7 @@ pub const MAGIC: &[u8; 4] = b"ORGB";
 pub const REQUEST_CONTROLLER_COUNT: u32 = 0;
 pub const REQUEST_CONTROLLER_DATA: u32 = 1;
 pub const REQUEST_PROTOCOL_VERSION: u32 = 40;
+pub const RESIZE_ZONE: u32 = 1000;
 pub const UPDATE_LEDS: u32 = 1050;
 pub const SET_CUSTOM_MODE: u32 = 1100;
 pub const UPDATE_MODE: u32 = 1101;
@@ -75,6 +76,16 @@ impl Client {
     pub fn update_leds(&mut self, device: u32, colors: &[Rgb]) -> Result<(), OrgbError> {
         let body = encode_leds(colors)?;
         self.send(device, UPDATE_LEDS, &body)
+    }
+
+    /// Cambia cuántos LED tiene una zona. `zone` es su posición en `Controller::zones`.
+    /// OpenRGB no comprueba los límites, no responde y, si no puede hacerlo, no avisa: usa
+    /// `channels::resize`, que valida antes y vuelve a leer después.
+    pub fn resize_zone(&mut self, device: u32, zone: u32, leds: u32) -> Result<(), OrgbError> {
+        let mut body = [0u8; 8];
+        body[..4].copy_from_slice(&zone.to_le_bytes());
+        body[4..].copy_from_slice(&leds.to_le_bytes());
+        self.send(device, RESIZE_ZONE, &body)
     }
 
     fn send(&mut self, device: u32, packet: u32, body: &[u8]) -> Result<(), OrgbError> {

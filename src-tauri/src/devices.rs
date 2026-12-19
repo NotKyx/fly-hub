@@ -26,6 +26,18 @@ pub struct Device {
     pub hardware_zones: bool,
     /// Sin validar, pero la persona puede probarlo y activarlo por su cuenta (ver `can_try`).
     pub experimental: bool,
+    /// Canales a los que se les puede indicar cuántos LED tienen conectados (ver `channels`).
+    pub channels: Vec<Channel>,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct Channel {
+    /// Posición en `Controller::zones`.
+    pub zone: u32,
+    pub name: String,
+    pub leds: usize,
+    pub min: usize,
+    pub max: usize,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
@@ -118,10 +130,26 @@ pub fn allows_writes(c: &Controller) -> bool {
 /// van por buses donde un error es más grave) y solo con modo directo, que no guarda en su memoria.
 /// Las MSI quedan fuera: OpenRGB documenta que su código dañó el controlador RGB de algunas placas.
 pub fn can_try(c: &Controller) -> bool {
+    trial_rules(c) && !c.colors.is_empty()
+}
+
+/// Canales de tamaño variable. Solo en componentes que se podrían probar: los validados, la RAM
+/// y las MSI no se tocan.
+pub fn channels(c: &Controller) -> Vec<Channel> {
+    if !trial_rules(c) {
+        return Vec::new();
+    }
+    c.zones.iter().enumerate().filter(|(_, z)| z.leds_min < z.leds_max).map(|(i, z)| Channel {
+        zone: i as u32, name: z.name.clone(), leds: z.leds, min: z.leds_min, max: z.leds_max,
+    }).collect()
+}
+
+/// Reglas de `can_try` sin contar los LED: muchos controladores ARGB llegan con 0.
+fn trial_rules(c: &Controller) -> bool {
     let text = format!(" {} {} {} ", c.vendor, c.name, c.description);
     let msi = [" msi ", "micro-star", "mystic light", " ms-7"].iter().any(|t| has(&text, t));
     let usb = ["HID:", "USB:"].iter().any(|p| c.location.trim_start().starts_with(p));
-    !allows_writes(c) && usb && !msi && c.kind != 1 && !c.colors.is_empty()
+    !allows_writes(c) && usb && !msi && c.kind != 1
         && !crate::zones::saves_on_every_change(c) && crate::apply::direct_mode(c).is_some()
 }
 
@@ -168,6 +196,7 @@ pub fn build(controllers: &[Controller]) -> Vec<Device> {
         native_modes: native_modes(c),
         hardware_zones: allows_writes(c) && crate::zones::supports_zones(c) && crate::asrock::hid_path(&c.location).is_some(),
         experimental: can_try(c),
+        channels: channels(c),
     }).collect();
     // Los nombres antiguos no distinguían el segundo bus. Si hay un componente en la misma dirección
     // de los dos, el del primero conserva el identificador de siempre y el otro usa el completo.
