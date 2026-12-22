@@ -394,6 +394,7 @@ Section Install
   {{/each}}
   {{#each resources}}
     File /a "/oname={{this.[1]}}" "{{no-escape @key}}"
+    Call FlyAdvance
   {{/each}}
 
   ; Copy external binaries

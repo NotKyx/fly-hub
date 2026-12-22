@@ -12,7 +12,7 @@ El núcleo está en Rust, la interfaz en HTML, CSS y JavaScript sin frameworks, 
 | `src-tauri/src/` | Núcleo en Rust. |
 | `src-tauri/tests/` | Pruebas contra un OpenRGB simulado. |
 | `src-tauri/examples/` | Herramientas de diagnóstico. |
-| `src-tauri/windows/` | Instalador (NSIS) y manifiesto de administrador. |
+| `src-tauri/windows/` | Instalador (NSIS) y manifiesto de administrador. `art/` se genera con `python scripts/installer-art.py`. |
 | `scripts/` | Preparar el motor, reunir licencias y publicar versiones. |
 
 Archivos principales del núcleo:
@@ -103,6 +103,7 @@ La interfaz guarda una copia en `settings.channels`. Solo se usa si un canal vue
 - El teclado guarda tono y saturación: al leerlo, el color vuelve oscurecido por el brillo y algo redondeado (`full_color` y `matches`).
 - Color por tecla: `08 45 fila columna cantidad` lee, `07 42 fila columna cantidad r g b…` escribe y `03 96 12` guarda. Vuelve pasado por tono y saturación de 8 bits y por la curva CIE 1931 (`shown` lo reproduce y `sent_color` lo deshace).
 - Solo admite los efectos de `EFFECTS`: con otro número (se probaron 29, 32 y 37) pasa a color fijo. No combina dos efectos.
+- Color de los LED (`ledRgb` en `ui/app.js`): se corrige solo al enviarlo (`buildPlan` y `kbdFxSpec`), nunca en lo guardado ni en los colores por tecla del teclado.
 - Efecto doble (`keyfx.rs`): 30 cuadros por segundo con el color por tecla, sin guardarlo. `02 96 17` cuenta cuánto baja cada tecla. Los colores de antes quedan en `keyboard-fx.json` hasta devolverlos, y antes de guardar algo en el teclado el efecto se detiene.
 - La copia queda en `%APPDATA%\FlyHub\keyboard-backup.json` y nunca se reemplaza.
 
@@ -112,7 +113,7 @@ Las compilaciones de desarrollo no lo tocan, salvo con `FLYHUB_REAL_KEYBOARD=1`.
 $env:FLYHUB_REAL_KEYBOARD="1"; $env:RGBHUB_OPENRGB_PATH="<carpeta_de_OpenRGB>"; cargo run --manifest-path src-tauri/Cargo.toml --example keyboard_probe -- key <carpeta_para_la_copia> 59
 ```
 
-En la vista de la interfaz, `?teclado=no`, `?teclado=version` y `?teclado=error` muestran cada caso.
+En la vista de la interfaz, `?teclado=no`, `?teclado=version`, `?teclado=vivo` y `?teclado=error` muestran cada caso.
 
 ## App completa con motor simulado
 

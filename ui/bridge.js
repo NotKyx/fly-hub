@@ -45,6 +45,7 @@
     keyboardSave: (config) => invoke('keyboard_save', { config }),
     keyboardRestore: () => invoke('keyboard_restore'),
     keyboardFx: (spec) => invoke('keyboard_fx', { spec }),
+    keyboardLive: (on) => invoke('keyboard_live', { on }),
   };
 
   // ---------- Demostración (solo navegador) ----------
@@ -171,6 +172,8 @@
       return structuredClone(keyboard);
     },
     keyboardFx: async (spec) => { window.demoKeyboardFx = spec; if (demoKeyboard === 'error') throw 'El teclado se desconectó.'; },
+    // La demo «pulsa» una tecla con ?teclado=vivo.
+    keyboardLive: async () => ({ depth: Array.from({ length: 75 }, (_, i) => (demoKeyboard === 'vivo' && i === 32 ? 231 : 0)), colors: null }),
     keyboardRestore: async () => { await wait(900); keyboard.config = structuredClone(keyboardOriginal); return structuredClone(keyboard); },
     legacyAppSettings: async () => ({ startWithWindows: true, showOnStartup: true, trayMode: true }),
   };

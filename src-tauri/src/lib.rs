@@ -404,7 +404,8 @@ fn without_fx<T>(usb: &mut keyboard::Usb, f: impl FnOnce(&mut keyboard::Usb) -> 
     keyfx::recover(usb, &settings::dir())?;
     let result = f(usb);
     if let Some(spec) = spec {
-        *fx = Some((spec, keyfx::Fx::start(spec, settings::dir(), keyboard::Usb::open()?)?));
+        // Si no pudo volver, no se confunde con un fallo al guardar.
+        *fx = keyboard::Usb::open().and_then(|usb| keyfx::Fx::start(spec.clone(), settings::dir(), usb)).ok().map(|f| (spec, f));
     }
     result
 }
@@ -420,14 +421,44 @@ async fn keyboard_fx(spec: Option<keyfx::Spec>) -> Result<(), String> {
             return Ok(());
         };
         if let Some((now, running)) = fx.as_mut() {
-            if running.change(spec) {
+            if running.change(spec.clone()) {
                 *now = spec;
                 return Ok(());
             }
         }
         *fx = None;
-        *fx = Some((spec, keyfx::Fx::start(spec, settings::dir(), keyboard::Usb::open()?)?));
+        let started = keyfx::Fx::start(spec.clone(), settings::dir(), keyboard::Usb::open()?)?;
+        *fx = Some((spec, started));
         Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Teclado abierto mientras su ventana muestra las teclas en vivo sin efecto doble.
+static KEYBOARD_LIVE: Mutex<Option<keyboard::Usb>> = Mutex::new(None);
+
+/// Cuánto baja cada tecla y qué color lleva ahora mismo, para verlo en pantalla. `false`: ya no hace falta.
+#[tauri::command]
+async fn keyboard_live(on: bool) -> Result<keyfx::Live, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let _one = KEYBOARD.lock().map_err(|_| "Estado interno no disponible.")?;
+        let mut open = KEYBOARD_LIVE.lock().map_err(|_| "Estado interno no disponible.")?;
+        let fx = KEYBOARD_FX.lock().map_err(|_| "Estado interno no disponible.")?;
+        if !on || fx.is_some() {
+            // Con el efecto en marcha ya se leen las teclas ahí.
+            *open = None;
+            return Ok(fx.as_ref().filter(|_| on).map(|(_, f)| f.live()).unwrap_or_default());
+        }
+        if open.is_none() {
+            *open = keyboard::Usb::open()?;
+        }
+        let Some(usb) = open.as_mut() else { return Ok(keyfx::Live::default()) };
+        let depth = keyboard::read_depth(usb);
+        if depth.is_err() {
+            *open = None;
+        }
+        Ok(keyfx::Live { depth: depth?, colors: None })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -743,7 +774,7 @@ pub fn run() {
             boot_mode, boot_finish, window_minimize, window_hide, window_show, window_visible,
             set_tray_mode, start_with_windows, set_start_with_windows, legacy_app_settings,
             set_experimental, test_experimental, set_channel_leds, compat_report, open_report_page,
-            keyboard_read, keyboard_save, keyboard_restore, keyboard_fx
+            keyboard_read, keyboard_save, keyboard_restore, keyboard_fx, keyboard_live
         ])
         .on_window_event(|window, event| match event {
             // Con la bandeja activada, cerrar oculta la ventana (los efectos siguen); si no, sale.

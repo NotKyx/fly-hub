@@ -4,11 +4,11 @@
 //!   una tecla: keyboard_probe key  <carpeta> <posición 0-74>
 //!   efecto:    keyboard_probe fx   <carpeta> <segundos>
 //!
-//! `fx` prueba el efecto doble, primero «encender» y después «onda», y devuelve los colores.
+//! `fx` prueba el efecto doble, con varias combinaciones, y devuelve los colores.
 //! `read` muestra la configuración sin escribir. `key` guarda la copia en esa carpeta, cambia un
 //! poco una sola tecla, comprueba que las demás siguen igual y deja todo como estaba.
 use flyhub_lib::keyboard::{read, restore, save, Usb};
-use flyhub_lib::keyfx::{Fx, Idle, Press, Spec};
+use flyhub_lib::keyfx::{Fx, Idle, Look, Press, Spec};
 
 fn main() -> Result<(), String> {
     let a: Vec<String> = std::env::args().collect();
@@ -19,12 +19,17 @@ fn main() -> Result<(), String> {
     println!("{}", serde_json::to_string(&before).map_err(|e| e.to_string())?);
     if mode == "fx" {
         let wait = std::time::Duration::from_secs(rest.first().and_then(|n| n.parse().ok()).unwrap_or(10));
-        let mut spec = Spec { idle: Idle::Breathing, idle_color: [0, 90, 255], press: Press::Fade, press_color: [255, 60, 0], speed: 50, brightness: before.config.light.brightness };
-        let fx = Fx::start(spec, dir.to_path_buf(), Some(usb))?;
+        let mut look = Look { idle: Idle::Breathing, idle_color: [0, 90, 255], press: Press::Fade, press_color: [255, 60, 0] };
+        let spec = |look| Spec { looks: vec![look; before.config.keys.len()], speed: 50, brightness: before.config.light.brightness };
+        let fx = Fx::start(spec(look), dir.to_path_buf(), Some(usb))?;
         std::thread::sleep(wait);
-        (spec.idle, spec.press) = (Idle::Wave, Press::Ripple);
-        println!("cambio en marcha: {}", fx.change(spec));
-        std::thread::sleep(wait);
+        for (idle, press) in [(Idle::Aurora, Press::Ripple), (Idle::Fire, Press::Prism), (Idle::Stars, Press::Cross), (Idle::Vortex, Press::Heat)] {
+            (look.idle, look.press) = (idle, press);
+            let changed = fx.change(spec(look));
+            std::thread::sleep(wait);
+            let live = fx.live();
+            println!("{idle:?} y {press:?}: {}", changed && live.colors.is_some_and(|c| c.iter().any(|c| *c != [0; 3])) && live.depth.len() == before.config.keys.len());
+        }
         drop(fx);
         let mut usb = Usb::open()?.ok_or("El teclado se desconectó.")?;
         println!("todo como al principio: {}", read(&mut usb, dir)?.config == before.config);

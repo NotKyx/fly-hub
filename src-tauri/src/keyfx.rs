@@ -34,6 +34,15 @@ pub enum Idle {
     Breathing,
     Wave,
     Rainbow,
+    /// Dos colores que se mezclan despacio.
+    Aurora,
+    Fire,
+    Stars,
+    /// Una barra que va y vuelve.
+    Scanner,
+    /// Arcoíris que gira alrededor del centro.
+    Vortex,
+    Heartbeat,
     Off,
 }
 
@@ -46,15 +55,27 @@ pub enum Press {
     Ripple,
     /// Más color cuanto más baja la tecla.
     Depth,
+    /// La luz recorre la fila y la columna.
+    Cross,
+    /// Onda con los colores del arcoíris.
+    Prism,
+    /// Cuanto más se usa una tecla, más color guarda; se enfría en unos segundos.
+    Heat,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Spec {
+pub struct Look {
     pub idle: Idle,
     pub idle_color: Rgb,
     pub press: Press,
     pub press_color: Rgb,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Spec {
+    /// Uno por posición: cada tecla puede tener sus dos efectos.
+    pub looks: Vec<Look>,
     /// De 0 a 100.
     pub speed: u8,
     /// En la escala del teclado.
@@ -89,9 +110,20 @@ fn places() -> [Option<(f32, f32)>; KEYS] {
     out
 }
 
+/// Número fijo entre 0 y 1 para cada `n`, para lo que tiene que parecer al azar.
+fn chance(n: usize) -> f32 {
+    (((n as u32).wrapping_mul(2_654_435_761) >> 12) % 1000) as f32 / 1000.0
+}
+
 fn mix(a: Rgb, b: Rgb, k: f32) -> Rgb {
     let k = k.clamp(0.0, 1.0);
     std::array::from_fn(|i| (f32::from(a[i]) + (f32::from(b[i]) - f32::from(a[i])) * k).round() as u8)
+}
+
+/// Pasa del color en reposo al de pulsar sin mezclarlos: rojo con blanco o celeste daría rosado.
+fn blend(idle: Rgb, press: Rgb, k: f32) -> Rgb {
+    const TURN: f32 = 0.25;
+    if k < TURN { mix(idle, [0; 3], k / TURN) } else { mix([0; 3], press, k) }
 }
 
 fn hue(h: f32) -> Rgb {
@@ -107,13 +139,14 @@ struct Scene {
     places: [Option<(f32, f32)>; KEYS],
     down: [bool; KEYS],
     glow: [f32; KEYS],
+    heat: [f32; KEYS],
     hits: Vec<(usize, f32)>,
     last: f32,
 }
 
 impl Scene {
     fn new() -> Scene {
-        Scene { places: places(), down: [false; KEYS], glow: [0.0; KEYS], hits: vec![], last: 0.0 }
+        Scene { places: places(), down: [false; KEYS], glow: [0.0; KEYS], heat: [0.0; KEYS], hits: vec![], last: 0.0 }
     }
 
     /// Un cuadro en el segundo `t`, con el recorrido de cada tecla en `depth`.
@@ -127,9 +160,11 @@ impl Scene {
                 continue;
             }
             let was = self.down[i];
+            self.heat[i] = (self.heat[i] - passed / 12.0).max(0.0);
             self.down[i] = depth[i] > if was { UP } else { DOWN };
             if self.down[i] && !was {
                 self.hits.push((i, t));
+                self.heat[i] = (self.heat[i] + 0.2).min(1.0);
             }
             self.glow[i] = if self.down[i] { 1.0 } else { (self.glow[i] - passed / fade).max(0.0) };
         }
@@ -143,25 +178,68 @@ impl Scene {
         (0..KEYS).map(|i| {
             let Some((x, y)) = self.places[i] else { return [0; 3] };
             let pulse = |phase: f32| 0.5 - 0.5 * (std::f32::consts::TAU * phase).cos();
-            let base = match s.idle {
+            let look = &s.looks[i];
+            let dim = |k: f32| mix([0; 3], look.idle_color, 0.08 + 0.92 * k);
+            let base = match look.idle {
                 Idle::Keys => own[i],
-                Idle::Solid => s.idle_color,
-                Idle::Breathing => mix([0; 3], s.idle_color, 0.12 + 0.88 * pulse(t * hz)),
-                Idle::Wave => mix([0; 3], s.idle_color, 0.12 + 0.88 * pulse(t * hz - x / 16.0)),
+                Idle::Solid => look.idle_color,
+                Idle::Breathing => dim(pulse(t * hz)),
+                Idle::Wave => dim(pulse(t * hz - x / 16.0)),
                 Idle::Rainbow => hue(x / 16.0 - t * hz * 0.5),
+                Idle::Aurora => {
+                    let [r, g, b] = look.idle_color;
+                    let k = pulse(x / 11.0 + t * hz * 0.5) * 0.6 + pulse(y / 6.0 - x / 23.0 + t * hz * 0.3) * 0.4;
+                    mix([0; 3], mix([r, g, b], [b, r, g], k), 0.35 + 0.65 * pulse(x / 7.0 - t * hz * 0.4))
+                }
+                Idle::Fire => {
+                    // Cada tecla cambia de una llama a la siguiente. Abajo arde más.
+                    let step = t * (3.0 + 6.0 * pace);
+                    let at = step as usize;
+                    let flame = chance(i * 97 + at) + (chance(i * 97 + at + 1) - chance(i * 97 + at)) * step.fract();
+                    let k = y / 4.0 * 0.55 + flame * 0.45;
+                    mix(mix([40, 0, 0], [255, 50, 0], k * 1.8), [255, 190, 20], (k - 0.55) * 1.8)
+                }
+                Idle::Stars => {
+                    let step = t * hz + chance(i * 31);
+                    dim(if chance(i * 53 + step as usize * 7) > 0.65 { pulse(step.fract()) } else { 0.0 })
+                }
+                Idle::Scanner => {
+                    let off = x - 16.0 * pulse(t * hz * 0.5);
+                    dim((-off * off / 2.0).exp())
+                }
+                Idle::Vortex => hue((y - 2.0).atan2((x - 8.0) / 2.5) / std::f32::consts::TAU - t * hz * 0.5),
+                Idle::Heartbeat => {
+                    let beat = (t * (0.7 + pace)).fract();
+                    let hit = |at: f32| (-(beat - at).powi(2) / 0.004).exp();
+                    dim((hit(0.12) + 0.65 * hit(0.36)).min(1.0))
+                }
                 Idle::Off => [0; 3],
             };
-            let k = match s.press {
+            let mut best = (match look.press {
                 Press::Fade => self.glow[i],
                 Press::Depth => f32::from(depth[i]) / 350.0,
-                Press::Ripple => self.hits.iter().map(|(from, at)| {
-                    let (fx, fy) = self.places[*from].unwrap_or((x, y));
-                    let (age, far) = (t - at, (x - fx).hypot(y - fy));
+                Press::Heat => self.heat[i],
+                Press::Ripple | Press::Cross | Press::Prism => 0.0,
+            }, look.press_color);
+            // Lo que sale de una tecla lleva el efecto y el color de esa tecla, y pasa sobre las demás.
+            for (from, at) in &self.hits {
+                let (Some((fx, fy)), source) = (self.places[*from], &s.looks[*from]) else { continue };
+                let (age, far) = (t - at, (x - fx).hypot(y - fy));
+                let ring = {
                     let edge = far - age * reach;
                     (-edge * edge / 1.4).exp() * (1.0 - age / life)
-                }).fold(0.0, f32::max),
-            };
-            mix(base, s.press_color, k)
+                };
+                let (k, color) = match source.press {
+                    Press::Ripple => (ring, source.press_color),
+                    Press::Prism => (ring, hue(far / 9.0 + chance(*from))),
+                    Press::Cross if y == fy || (x - fx).abs() <= 0.5 => (if far <= age * reach + 0.5 { 1.0 - age / life } else { 0.0 }, source.press_color),
+                    _ => (0.0, source.press_color),
+                };
+                if k > best.0 {
+                    best = (k, color);
+                }
+            }
+            blend(base, best.1, best.0)
         }).collect()
     }
 }
@@ -213,9 +291,18 @@ pub fn hide_frames(config: &mut Config, base: &Base) {
     config.colors.clone_from(&base.colors);
 }
 
+/// Lo último que se leyó y se dibujó, para mostrarlo en pantalla.
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct Live {
+    pub depth: Vec<u16>,
+    /// `None` si las luces las mueve el propio teclado.
+    pub colors: Option<Vec<Rgb>>,
+}
+
 /// Efecto en marcha. Al soltarlo se detiene y devuelve los colores.
 pub struct Fx {
     base: Arc<Mutex<Option<Base>>>,
+    live: Arc<Mutex<Live>>,
     send: Option<Sender<Spec>>,
     thread: Option<JoinHandle<()>>,
 }
@@ -223,11 +310,16 @@ pub struct Fx {
 impl Fx {
     /// `usb`: el teclado ya abierto. Sin él, se espera a que lo conecten.
     pub fn start(spec: Spec, dir: PathBuf, usb: Option<Usb>) -> Result<Fx, String> {
+        if spec.looks.len() != KEYS {
+            return Err("El efecto del teclado está incompleto.".into());
+        }
         let mut usb = usb;
         let first = usb.as_mut().map(|u| capture(u, &dir)).transpose()?;
         let base = Arc::new(Mutex::new(first));
         let (send, orders) = channel();
         let shared = base.clone();
+        let live = Arc::new(Mutex::new(Live::default()));
+        let screen = live.clone();
         let thread = std::thread::spawn(move || {
             let (mut spec, mut stop) = (spec, false);
             while !stop {
@@ -238,7 +330,7 @@ impl Fx {
                             *s = Some(b.clone());
                         }
                         // `Err`: se desconectó. Se vuelve a buscar más abajo.
-                        stop = play(&mut link, &mut spec, &b, &orders).is_ok();
+                        stop = play(&mut link, &mut spec, &b, &orders, &screen).is_ok();
                         if stop {
                             let _ = give_back(&mut link, &dir, &b);
                             break;
@@ -253,11 +345,15 @@ impl Fx {
                 usb = Usb::open().ok().flatten();
             }
         });
-        Ok(Fx { base, send: Some(send), thread: Some(thread) })
+        Ok(Fx { base, live, send: Some(send), thread: Some(thread) })
     }
 
     pub fn change(&self, spec: Spec) -> bool {
-        self.send.as_ref().is_some_and(|s| s.send(spec).is_ok())
+        spec.looks.len() == KEYS && self.send.as_ref().is_some_and(|s| s.send(spec).is_ok())
+    }
+
+    pub fn live(&self) -> Live {
+        self.live.lock().map(|l| l.clone()).unwrap_or_default()
     }
 
     pub fn base(&self) -> Option<Base> {
@@ -275,7 +371,7 @@ impl Drop for Fx {
 }
 
 /// Dibuja hasta que se cierre `orders` (`Ok`) o falle el teclado (`Err`).
-fn play(link: &mut dyn Link, spec: &mut Spec, base: &Base, orders: &std::sync::mpsc::Receiver<Spec>) -> Result<(), String> {
+fn play(link: &mut dyn Link, spec: &mut Spec, base: &Base, orders: &std::sync::mpsc::Receiver<Spec>, screen: &Mutex<Live>) -> Result<(), String> {
     let light = |s: &Spec| Light { effect: keyboard::PER_KEY, brightness: s.brightness.min(keyboard::MAX_BRIGHTNESS), ..base.light };
     keyboard::set_light(link, &light(spec))?;
     let (start, mut scene) = (Instant::now(), Scene::new());
@@ -286,6 +382,9 @@ fn play(link: &mut dyn Link, spec: &mut Spec, base: &Base, orders: &std::sync::m
         let depth = keyboard::read_depth(link)?;
         let frame = scene.frame(spec, &base.colors, &depth, start.elapsed().as_secs_f32());
         keyboard::paint(link, &frame, shown.as_deref())?;
+        if let Ok(mut l) = screen.lock() {
+            *l = Live { depth, colors: Some(frame.clone()) };
+        }
         shown = Some(frame);
         // Se atiende el último cambio mientras se espera el cuadro siguiente.
         loop {
@@ -309,7 +408,11 @@ mod tests {
     use super::*;
     use crate::keyboard::tests::{temp, Fake};
 
-    const SPEC: Spec = Spec { idle: Idle::Solid, idle_color: [0, 0, 200], press: Press::Fade, press_color: [255, 0, 0], speed: 50, brightness: 120 };
+    const LOOK: Look = Look { idle: Idle::Solid, idle_color: [0, 0, 200], press: Press::Fade, press_color: [255, 0, 0] };
+
+    fn spec(look: Look) -> Spec {
+        Spec { looks: vec![look; KEYS], speed: 50, brightness: 120 }
+    }
 
     fn pressed(at: usize, depth: u16) -> [u16; KEYS] {
         let mut d = [0; KEYS];
@@ -330,29 +433,77 @@ mod tests {
     #[test]
     fn a_key_lights_up_and_returns_to_the_idle_effect() {
         let (mut s, own) = (Scene::new(), vec![[1, 2, 3]; KEYS]);
-        assert_eq!(s.frame(&SPEC, &own, &[0; KEYS], 0.0)[17], [0, 0, 200]);
-        let f = s.frame(&SPEC, &own, &pressed(17, 200), 0.1);
+        assert_eq!(s.frame(&spec(LOOK), &own, &[0; KEYS], 0.0)[17], [0, 0, 200]);
+        let f = s.frame(&spec(LOOK), &own, &pressed(17, 200), 0.1);
         assert_eq!((f[17], f[18]), ([255, 0, 0], [0, 0, 200]));
-        let f = s.frame(&SPEC, &own, &[0; KEYS], 0.4)[17];
+        let f = s.frame(&spec(LOOK), &own, &[0; KEYS], 0.4)[17];
         assert!(f[0] > 0 && f[0] < 255);
-        assert_eq!(s.frame(&SPEC, &own, &[0; KEYS], 2.0)[17], [0, 0, 200]);
+        assert_eq!(s.frame(&spec(LOOK), &own, &[0; KEYS], 2.0)[17], [0, 0, 200]);
         // Un roce no cuenta, y las posiciones sin tecla no se encienden.
-        assert_eq!(s.frame(&SPEC, &own, &pressed(17, 40), 2.1)[17], [0, 0, 200]);
-        assert_eq!(s.frame(&SPEC, &own, &pressed(63, 300), 2.2)[63], [0; 3]);
-        assert_eq!(s.frame(&Spec { idle: Idle::Keys, ..SPEC }, &own, &[0; KEYS], 4.0)[5], [1, 2, 3]);
+        assert_eq!(s.frame(&spec(LOOK), &own, &pressed(17, 40), 2.1)[17], [0, 0, 200]);
+        assert_eq!(s.frame(&spec(LOOK), &own, &pressed(63, 300), 2.2)[63], [0; 3]);
+        assert_eq!(s.frame(&spec(Look { idle: Idle::Keys, ..LOOK }), &own, &[0; KEYS], 4.0)[5], [1, 2, 3]);
     }
 
     #[test]
     fn ripples_travel_and_depth_follows_the_key() {
         let (mut s, own) = (Scene::new(), vec![[0; 3]; KEYS]);
-        let ripple = Spec { idle: Idle::Off, press: Press::Ripple, ..SPEC };
+        let ripple = spec(Look { idle: Idle::Off, press: Press::Ripple, ..LOOK });
         let near = s.frame(&ripple, &own, &pressed(33, 200), 0.0);
         assert!(near[33][0] > 240 && near[38][0] == 0);
         let later = s.frame(&ripple, &own, &pressed(33, 200), 5.0 / 13.0);
         assert!(later[38][0] > 100 && later[33][0] < 20);
         assert!(s.frame(&ripple, &own, &[0; KEYS], 3.0).iter().all(|c| *c == [0; 3]));
-        let depth = Spec { idle: Idle::Off, press: Press::Depth, ..SPEC };
+        let depth = spec(Look { idle: Idle::Off, press: Press::Depth, ..LOOK });
         assert_eq!(s.frame(&depth, &own, &pressed(33, 175), 3.1)[33], [128, 0, 0]);
+    }
+
+    #[test]
+    fn each_key_can_have_its_own_effects() {
+        let (mut s, own) = (Scene::new(), vec![[0; 3]; KEYS]);
+        let mut mixed = spec(Look { idle: Idle::Off, ..LOOK });
+        mixed.looks[31] = Look { press: Press::Cross, press_color: [0, 255, 0], ..LOOK };
+        let f = s.frame(&mixed, &own, &[0; KEYS], 0.0);
+        assert_eq!((f[31], f[32]), ([0, 0, 200], [0; 3]));
+        s.frame(&mixed, &own, &pressed(31, 200), 0.1);
+        let f = s.frame(&mixed, &own, &pressed(31, 200), 0.5);
+        // La cruz de la A pasa por su fila con su color, y no toca otras filas lejanas.
+        assert!(f[35][1] > 100 && f[35][0] == 0);
+        assert_eq!(f[10], [0; 3]);
+        // La vecina usa su propio efecto.
+        assert_eq!(s.frame(&mixed, &own, &pressed(32, 200), 3.0)[32], [255, 0, 0]);
+    }
+
+    #[test]
+    fn heat_builds_up_and_cools() {
+        let (mut s, own) = (Scene::new(), vec![[0; 3]; KEYS]);
+        let heat = spec(Look { idle: Idle::Off, press: Press::Heat, ..LOOK });
+        for n in 0..3 {
+            s.frame(&heat, &own, &pressed(20, 200), n as f32 * 0.2);
+            s.frame(&heat, &own, &[0; KEYS], n as f32 * 0.2 + 0.1);
+        }
+        assert!(s.frame(&heat, &own, &[0; KEYS], 0.6)[20][0] > 130);
+        assert_eq!(s.frame(&heat, &own, &[0; KEYS], 15.0)[20], [0; 3]);
+    }
+
+    #[test]
+    fn every_idle_effect_moves_and_lights_keys() {
+        use Idle::*;
+        for idle in [Breathing, Wave, Rainbow, Aurora, Fire, Stars, Scanner, Vortex, Heartbeat] {
+            let (mut s, own, sp) = (Scene::new(), vec![[0; 3]; KEYS], spec(Look { idle, ..LOOK }));
+            let frames: Vec<_> = (0..120).map(|n| s.frame(&sp, &own, &[0; KEYS], n as f32 / 30.0)).collect();
+            assert!(frames.windows(2).any(|f| f[0] != f[1]), "{idle:?} no se mueve");
+            assert!(frames.iter().flatten().flatten().any(|c| *c > 150), "{idle:?} no enciende");
+        }
+    }
+
+    #[test]
+    fn red_never_turns_pink_over_white_keys() {
+        for n in 0..=100 {
+            let [r, g, b] = blend([255; 3], [255, 0, 0], n as f32 / 100.0);
+            assert!((g == 0 && b == 0) || (r == g && g == b), "{r} {g} {b}");
+        }
+        assert_eq!((blend([9, 8, 7], [255, 0, 0], 0.0), blend([9, 8, 7], [255, 0, 0], 1.0)), ([9, 8, 7], [255, 0, 0]));
     }
 
     #[test]
@@ -371,11 +522,14 @@ mod tests {
         k.depth[17] = 300;
         // Se desconecta a mitad de un cuadro, y al volver dibuja uno completo.
         let (send, orders) = channel();
+        let screen = Mutex::new(Live::default());
         k.fail_at = k.writes + 5;
-        assert!(play(&mut k, &mut SPEC.clone(), &base, &orders).is_err());
+        assert!(play(&mut k, &mut spec(LOOK), &base, &orders, &screen).is_err());
         drop(send);
-        play(&mut k, &mut SPEC.clone(), &base, &orders).unwrap();
+        play(&mut k, &mut spec(LOOK), &base, &orders, &screen).unwrap();
         assert_eq!((k.lamps[17], k.light[0], k.light[6]), ([255, 0, 0], keyboard::PER_KEY, 120));
+        let live = screen.lock().unwrap().clone();
+        assert_eq!((live.depth[17], live.colors.unwrap()[17]), (300, [255, 0, 0]));
         assert_eq!(k.saved_lamps, saved, "los cuadros nunca se guardan en el teclado");
         // Tras un cierre brusco se devuelve lo de antes, no el último cuadro.
         assert_eq!(capture(&mut k, &dir).unwrap(), base);
