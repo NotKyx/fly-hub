@@ -68,17 +68,26 @@ pub enum Press {
 pub struct Look {
     pub idle: Idle,
     pub idle_color: Rgb,
+    /// Velocidad, intensidad y alcance: de 0 a 100.
+    pub idle_speed: u8,
+    pub idle_level: u8,
     pub press: Press,
     pub press_color: Rgb,
+    /// Cada pulsación usa un color distinto en vez de `press_color`.
+    pub press_random: bool,
+    pub press_speed: u8,
+    pub press_level: u8,
+    /// Hasta dónde llega lo que sale de la tecla. Con 100 cruza el teclado.
+    pub press_reach: u8,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Spec {
     /// Uno por posición: cada tecla puede tener sus dos efectos.
     pub looks: Vec<Look>,
-    /// De 0 a 100.
-    pub speed: u8,
-    /// En la escala del teclado.
+    /// El blanco corregido de este teclado, para las teclas pintadas de blanco.
+    pub white: Rgb,
+    /// En la escala del teclado. Es el máximo: cada efecto baja desde aquí con su intensidad.
     pub brightness: u8,
 }
 
@@ -126,6 +135,13 @@ fn blend(idle: Rgb, press: Rgb, k: f32) -> Rgb {
     if k < TURN { mix(idle, [0; 3], k / TURN) } else { mix([0; 3], press, k) }
 }
 
+/// Blanco, corregido o no: los tonos entre [255, 255, 255] y [255, 178, 128]. Igual que en `ui/app.js`.
+fn is_white(c: Rgb) -> bool {
+    let top = f32::from(c[0]);
+    let (g, warm) = (f32::from(c[1]) / top, (1.0 - f32::from(c[2]) / top) / 0.5);
+    c[0] > 0 && c[0] >= c[1].max(c[2]) && warm <= 1.05 && (g - (1.0 - 0.3 * warm)).abs() < 0.025
+}
+
 fn hue(h: f32) -> Rgb {
     let h = h.rem_euclid(1.0) * 6.0;
     [5.0, 3.0, 1.0].map(|n: f32| {
@@ -140,48 +156,56 @@ struct Scene {
     down: [bool; KEYS],
     glow: [f32; KEYS],
     heat: [f32; KEYS],
-    hits: Vec<(usize, f32)>,
+    /// Tecla, momento y color de cada pulsación.
+    hits: Vec<(usize, f32, Rgb)>,
+    /// Color de la última pulsación de cada tecla.
+    tint: [Rgb; KEYS],
+    count: usize,
     last: f32,
 }
 
 impl Scene {
     fn new() -> Scene {
-        Scene { places: places(), down: [false; KEYS], glow: [0.0; KEYS], heat: [0.0; KEYS], hits: vec![], last: 0.0 }
+        Scene { places: places(), down: [false; KEYS], glow: [0.0; KEYS], heat: [0.0; KEYS], hits: vec![], tint: [[0; 3]; KEYS], count: 0, last: 0.0 }
     }
 
     /// Un cuadro en el segundo `t`, con el recorrido de cada tecla en `depth`.
     fn frame(&mut self, s: &Spec, own: &[Rgb], depth: &[u16], t: f32) -> Vec<Rgb> {
-        let pace = f32::from(s.speed.min(100)) / 100.0;
-        let fade = 1.2 - pace; // segundos hasta apagarse
+        let part = |v: u8| f32::from(v.min(100)) / 100.0;
         let passed = (t - self.last).max(0.0);
         self.last = t;
         for i in 0..KEYS {
             if self.places[i].is_none() {
                 continue;
             }
-            let was = self.down[i];
-            self.heat[i] = (self.heat[i] - passed / 12.0).max(0.0);
+            let (was, look) = (self.down[i], &s.looks[i]);
+            let pace = part(look.press_speed);
+            self.heat[i] = (self.heat[i] - passed / (20.0 - 16.0 * pace)).max(0.0);
             self.down[i] = depth[i] > if was { UP } else { DOWN };
             if self.down[i] && !was {
-                self.hits.push((i, t));
+                self.count += 1;
+                // Se salta por la rueda de colores para que dos seguidos no se parezcan.
+                self.tint[i] = hue(self.count as f32 * 0.382);
+                self.hits.push((i, t, self.tint[i]));
                 self.heat[i] = (self.heat[i] + 0.2).min(1.0);
             }
-            self.glow[i] = if self.down[i] { 1.0 } else { (self.glow[i] - passed / fade).max(0.0) };
+            self.glow[i] = if self.down[i] { 1.0 } else { (self.glow[i] - passed / (1.2 - pace)).max(0.0) };
         }
-        let (reach, life) = (6.0 + 14.0 * pace, 1.2); // teclas por segundo, segundos
-        self.hits.retain(|(_, at)| t - at < life);
+        const LIFE: f32 = 1.2; // segundos que dura lo que sale de una tecla
+        self.hits.retain(|(_, at, _)| t - at < LIFE);
         // Muchas ondas juntas no se distinguen: quedan las últimas.
         let extra = self.hits.len().saturating_sub(12);
         self.hits.drain(..extra);
 
-        let hz = 0.1 + 0.6 * pace;
         (0..KEYS).map(|i| {
             let Some((x, y)) = self.places[i] else { return [0; 3] };
             let pulse = |phase: f32| 0.5 - 0.5 * (std::f32::consts::TAU * phase).cos();
             let look = &s.looks[i];
+            let pace = part(look.idle_speed);
+            let hz = 0.1 + 0.6 * pace;
             let dim = |k: f32| mix([0; 3], look.idle_color, 0.08 + 0.92 * k);
             let base = match look.idle {
-                Idle::Keys => own[i],
+                Idle::Keys => if is_white(own[i]) { mix([0; 3], s.white, f32::from(own[i][0]) / 255.0) } else { own[i] },
                 Idle::Solid => look.idle_color,
                 Idle::Breathing => dim(pulse(t * hz)),
                 Idle::Wave => dim(pulse(t * hz - x / 16.0)),
@@ -220,26 +244,28 @@ impl Scene {
                 Press::Depth => f32::from(depth[i]) / 350.0,
                 Press::Heat => self.heat[i],
                 Press::Ripple | Press::Cross | Press::Prism => 0.0,
-            }, look.press_color);
+            }, mix([0; 3], if look.press_random { self.tint[i] } else { look.press_color }, part(look.press_level)));
             // Lo que sale de una tecla lleva el efecto y el color de esa tecla, y pasa sobre las demás.
-            for (from, at) in &self.hits {
+            for (from, at, tint) in &self.hits {
                 let (Some((fx, fy)), source) = (self.places[*from], &s.looks[*from]) else { continue };
                 let (age, far) = (t - at, (x - fx).hypot(y - fy));
-                let ring = {
-                    let edge = far - age * reach;
-                    (-edge * edge / 1.4).exp() * (1.0 - age / life)
-                };
+                let own = if source.press_random { *tint } else { source.press_color };
+                let travel = age * (6.0 + 14.0 * part(source.press_speed)); // teclas recorridas
+                // Se apaga en el borde del alcance: de una tecla alrededor hasta todo el teclado.
+                let near = (2.0 + 16.0 * part(source.press_reach) - far).clamp(0.0, 1.0);
+                let fading = near * (1.0 - age / LIFE);
+                let ring = (-(far - travel).powi(2) / 1.4).exp() * fading;
                 let (k, color) = match source.press {
-                    Press::Ripple => (ring, source.press_color),
+                    Press::Ripple => (ring, own),
                     Press::Prism => (ring, hue(far / 9.0 + chance(*from))),
-                    Press::Cross if y == fy || (x - fx).abs() <= 0.5 => (if far <= age * reach + 0.5 { 1.0 - age / life } else { 0.0 }, source.press_color),
-                    _ => (0.0, source.press_color),
+                    Press::Cross if y == fy || (x - fx).abs() <= 0.5 => (if far <= travel + 0.5 { fading } else { 0.0 }, own),
+                    _ => (0.0, own),
                 };
                 if k > best.0 {
-                    best = (k, color);
+                    best = (k, mix([0; 3], color, part(source.press_level)));
                 }
             }
-            blend(base, best.1, best.0)
+            blend(mix([0; 3], base, part(look.idle_level)), best.1, best.0)
         }).collect()
     }
 }
@@ -408,10 +434,13 @@ mod tests {
     use super::*;
     use crate::keyboard::tests::{temp, Fake};
 
-    const LOOK: Look = Look { idle: Idle::Solid, idle_color: [0, 0, 200], press: Press::Fade, press_color: [255, 0, 0] };
+    const LOOK: Look = Look {
+        idle: Idle::Solid, idle_color: [0, 0, 200], idle_speed: 50, idle_level: 100,
+        press: Press::Fade, press_color: [255, 0, 0], press_random: false, press_speed: 50, press_level: 100, press_reach: 100,
+    };
 
     fn spec(look: Look) -> Spec {
-        Spec { looks: vec![look; KEYS], speed: 50, brightness: 120 }
+        Spec { looks: vec![look; KEYS], white: [255, 217, 191], brightness: 120 }
     }
 
     fn pressed(at: usize, depth: u16) -> [u16; KEYS] {
@@ -475,6 +504,41 @@ mod tests {
     }
 
     #[test]
+    fn idle_and_press_settings_do_not_touch_each_other() {
+        let own = vec![[0; 3]; KEYS];
+        let run = |look: Look, press: bool| {
+            let mut s = Scene::new();
+            (0..40).map(|n| s.frame(&spec(look), &own, &if press && n == 0 { pressed(20, 200) } else { [0; KEYS] }, n as f32 / 30.0)).collect::<Vec<_>>()
+        };
+        let wave = Look { idle: Idle::Wave, press: Press::Ripple, ..LOOK };
+        // Sin pulsar, nada de lo de pulsar se nota.
+        let other = Look { press_speed: 0, press_level: 10, press_reach: 0, press_random: true, ..wave };
+        assert_eq!(run(wave, false), run(other, false));
+        assert_ne!(run(wave, false), run(Look { idle_speed: 100, ..wave }, false));
+        // Con el reposo apagado, su velocidad y su brillo no cambian la onda.
+        let dark = Look { idle: Idle::Off, ..wave };
+        assert_eq!(run(dark, true), run(Look { idle_speed: 100, idle_level: 5, ..dark }, true));
+        assert_ne!(run(dark, true), run(Look { press_speed: 100, ..dark }, true));
+        let top = |look| run(look, true).iter().flatten().map(|c| c[0]).max().unwrap();
+        assert!(top(dark) == 255 && top(Look { press_level: 50, ..dark }) == 128);
+        // Alcance corto: la onda no llega a la otra punta.
+        let far = |look| run(look, true).iter().map(|f| f[28][0]).max().unwrap();
+        assert!(far(Look { press_speed: 100, ..dark }) > 60 && far(Look { press_speed: 100, press_reach: 10, ..dark }) == 0);
+    }
+
+    #[test]
+    fn random_colour_changes_on_every_press() {
+        let (mut s, own) = (Scene::new(), vec![[0; 3]; KEYS]);
+        let sp = spec(Look { idle: Idle::Off, press_random: true, ..LOOK });
+        let mut seen = std::collections::HashSet::new();
+        for n in 0..5 {
+            seen.insert(s.frame(&sp, &own, &pressed(20, 200), n as f32 * 3.0)[20]);
+            s.frame(&sp, &own, &[0; KEYS], n as f32 * 3.0 + 1.5);
+        }
+        assert_eq!(seen.len(), 5);
+    }
+
+    #[test]
     fn heat_builds_up_and_cools() {
         let (mut s, own) = (Scene::new(), vec![[0; 3]; KEYS]);
         let heat = spec(Look { idle: Idle::Off, press: Press::Heat, ..LOOK });
@@ -504,6 +568,15 @@ mod tests {
             assert!((g == 0 && b == 0) || (r == g && g == b), "{r} {g} {b}");
         }
         assert_eq!((blend([9, 8, 7], [255, 0, 0], 0.0), blend([9, 8, 7], [255, 0, 0], 1.0)), ([9, 8, 7], [255, 0, 0]));
+    }
+
+    #[test]
+    fn painted_whites_use_the_corrected_white() {
+        let mut own = vec![[22, 223, 255]; KEYS];
+        (own[1], own[2], own[3]) = ([255; 3], [255, 234, 220], [255, 0, 0]);
+        let f = Scene::new().frame(&spec(Look { idle: Idle::Keys, ..LOOK }), &own, &[0; KEYS], 0.0);
+        assert_eq!(f[..4], [[22, 223, 255], [255, 217, 191], [255, 217, 191], [255, 0, 0]]);
+        assert!(!is_white([0; 3]) && !is_white([255, 255, 0]) && !is_white([255, 100, 100]));
     }
 
     #[test]

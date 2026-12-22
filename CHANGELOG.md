@@ -8,9 +8,10 @@ Fly Hub está en pruebas y mejora constante. Aquí se anota lo que cambia en cad
 - La pantalla del teclado se divide en **Teclas**, **Luces** y **Zonas muertas**. Cada tecla muestra su actuación, su Rapid Trigger y cuánto hay que moverla para repetir y para soltar, y hay ajustes rápidos para escribir, jugar o usarlo para todo. El teclado en pantalla tiene la forma del real y es el mismo en todas las pestañas.
 - Al pulsar una tecla de verdad, se ve en pantalla cuánto baja, también en el dibujo del interruptor.
 - En **Luces** puedes elegir teclas y dar a cada grupo su propio color.
-- **Efecto doble** para el teclado: uno en reposo y otro al pulsar, con doce efectos en reposo, seis al pulsar y ocho combinaciones listas. Puedes dar efectos propios a las teclas que elijas. Lo dibuja Fly Hub, así que tiene que seguir abierto. No lee las teclas de Windows ni guarda la animación en el teclado.
+- **Efecto doble** para el teclado: uno en reposo y otro al pulsar, con doce efectos en reposo, seis al pulsar y ocho combinaciones listas. Cada uno tiene su color, su brillo y su velocidad, y lo que cambies en uno no afecta al otro. Al pulsar puedes elegir también el alcance y un color distinto en cada pulsación. Las teclas que elijas pueden tener sus propios ajustes. Lo dibuja Fly Hub, así que tiene que seguir abierto. No lee las teclas de Windows ni guarda la animación en el teclado.
 - Antes del primer cambio se guarda una copia de la configuración del teclado, y **Restaurar copia** la recupera. Después de cada cambio se vuelve a leer el teclado para comprobar que quedó bien.
 - Rojos más rojos: los LED muestran las mezclas más pálidas que la pantalla, así que Fly Hub corrige el color al enviarlo a los componentes y al efecto doble. Tus colores guardados no cambian. En el efecto doble, el rojo ya no se mezcla con el color en reposo.
+- Blanco corregido: los LED lo muestran celeste, así que Fly Hub le quita algo de verde y azul al enviarlo. Se afina en **Ajustes** para el PC y en **Luces** para el teclado.
 - Instalador nuevo: cuatro módulos de memoria se encienden a medida que avanza la instalación.
 - En versiones del teclado sin probar, Fly Hub solo muestra la configuración.
 - Placas ASRock: los efectos por zona vuelven a funcionar dentro de la propia placa. Desde la 4.2.8, Fly Hub los animaba por software y tenía que quedar abierto.

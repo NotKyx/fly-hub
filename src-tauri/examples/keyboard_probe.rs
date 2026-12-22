@@ -19,8 +19,11 @@ fn main() -> Result<(), String> {
     println!("{}", serde_json::to_string(&before).map_err(|e| e.to_string())?);
     if mode == "fx" {
         let wait = std::time::Duration::from_secs(rest.first().and_then(|n| n.parse().ok()).unwrap_or(10));
-        let mut look = Look { idle: Idle::Breathing, idle_color: [0, 90, 255], press: Press::Fade, press_color: [255, 60, 0] };
-        let spec = |look| Spec { looks: vec![look; before.config.keys.len()], speed: 50, brightness: before.config.light.brightness };
+        let mut look = Look {
+            idle: Idle::Breathing, idle_color: [0, 90, 255], idle_speed: 30, idle_level: 60,
+            press: Press::Fade, press_color: [255, 60, 0], press_random: false, press_speed: 80, press_level: 100, press_reach: 100,
+        };
+        let spec = |look| Spec { looks: vec![look; before.config.keys.len()], white: [255, 217, 191], brightness: before.config.light.brightness };
         let fx = Fx::start(spec(look), dir.to_path_buf(), Some(usb))?;
         std::thread::sleep(wait);
         for (idle, press) in [(Idle::Aurora, Press::Ripple), (Idle::Fire, Press::Prism), (Idle::Stars, Press::Cross), (Idle::Vortex, Press::Heat)] {

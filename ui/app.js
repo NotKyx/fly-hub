@@ -152,11 +152,27 @@ const hexOk = (h) => /^#[0-9a-f]{6}$/i.test(h);
 const hexToRgb = (h) => { const n = parseInt(h.slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255]; };
 const rgbToHex = ([r, g, b]) => '#' + [r, g, b].map((v) => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, '0')).join('').toUpperCase();
 // Los LED muestran las mezclas más pálidas que la pantalla: un rojo como #FF4747 se ve rosado.
-// Se baja lo que acompaña al canal más fuerte; los colores puros, el blanco y el brillo no cambian.
-const ledRgb = (hex) => {
+// Se baja lo que acompaña al canal más fuerte; los colores puros y el brillo no cambian.
+// Además su blanco tira a celeste: se le quita verde y azul según `warm` (0 frío, 100 cálido),
+// en proporción a lo blanco que sea el color.
+const WHITE = 50;
+const whiteLed = (warm) => [255, Math.round(255 * (1 - 0.3 * warm / 100)), Math.round(255 * (1 - 0.5 * warm / 100))];
+const ledRgb = (hex, warm = settings.white ?? WHITE) => {
   const c = hexToRgb(hex), top = Math.max(...c);
-  return top ? c.map((v) => Math.round(top * (v / top) ** 1.8)) : c;
+  if (!top) return c;
+  const pure = c.map((v) => top * (v / top) ** 1.8), pale = Math.min(...pure) / top, white = whiteLed(warm);
+  return pure.map((v, i) => Math.round(v * (1 - pale * (1 - white[i] / 255))));
 };
+// El teclado guarda sus colores: aquí se reconoce su blanco, ya corregido o no, para mostrarlo blanco.
+const kbdWarm = () => settings.keyboardWhite ?? WHITE;
+const isLedWhite = (c) => {
+  const top = Math.max(...c);
+  if (!top || c[0] < top) return false;
+  const [, g, b] = c.map((v) => v / top), warm = (1 - b) / 0.5;
+  return warm <= 1.05 && Math.abs(g - (1 - 0.3 * warm)) < 0.025;
+};
+const kbdToScreen = (c) => (isLedWhite(c) ? '#FFFFFF' : rgbToHex(c));
+const kbdToLed = (hex) => (hex.toUpperCase() === '#FFFFFF' ? whiteLed(kbdWarm()) : hexToRgb(hex));
 const ledHex = (hex) => (hexOk(hex || '') ? rgbToHex(ledRgb(hex)) : hex);
 const hexToHue = (hex) => {
   const [r0, g0, b0] = hexToRgb(hex), r = r0 / 255, g = g0 / 255, b = b0 / 255;
@@ -871,6 +887,7 @@ async function renderSettings() {
   $('#fav-list').replaceChildren(...favs.map((f) => el('span', { class: 'fav' }, el('i', { style: `--c:${f}` }), f,
     el('button', { 'aria-label': `Quitar ${f}`, title: 'Quitar', onclick: () => { settings.favorites = favs.filter((x) => x !== f); saveSettings(); renderSettings(); renderAll(); } }, icon('trash')))),
     ...(favs.length ? [] : [el('p', { class: 'set-lead' }, 'Aún no tienes favoritos. Usa el botón + junto a los colores para guardar uno.')]));
+  $('#white-tone').replaceChildren(slider('Tono', settings.white ?? WHITE, (v) => { settings.white = v; commit({ clearScene: false, light: true }); }));
   const env = await api.environment().catch(() => ({}));
   const rows = [
     ['Versión', `Fly Hub ${env.version || '—'}`],
@@ -1396,23 +1413,38 @@ const KBD_COMBOS = [
   ['Galaxia', 'stars', '#8000FF', 'prism', '#FF00FF'], ['Radar', 'scanner', '#00FF00', 'cross', '#FFFFFF'], ['Latido', 'heartbeat', '#FF0000', 'fade', '#FFFFFF'],
   ['Fiesta', 'vortex', '#FF00FF', 'cross', '#FFFFFF'], ['Mapa de calor', 'solid', '#0000FF', 'heat', '#FF0000'],
 ];
-const KBD_LOOK = ['idle', 'idleColor', 'press', 'pressColor'];
+// Lo que se ajusta de cada efecto. Son independientes: cambiar uno no toca el otro.
+const KBD_PART = {
+  idle: ['idle', 'idleColor', 'idleSpeed', 'idleBright'],
+  press: ['press', 'pressColor', 'pressRandom', 'pressSpeed', 'pressBright', 'pressReach'],
+};
 const kbdFx = () => {
-  const f = (settings.keyboardFx ||= { on: false, idle: 'breathing', idleColor: '#0080FF', press: 'ripple', pressColor: '#FF2000', speed: 50, brightness: 120 });
-  f.own ||= {}; // teclas con efectos distintos a los generales: posición → efectos
+  const f = (settings.keyboardFx ||= { on: false, idle: 'breathing', idleColor: '#0080FF', press: 'ripple', pressColor: '#FF2000' });
+  // Antes había una velocidad y un brillo para los dos.
+  const speed = f.speed ?? 50, bright = Math.round((f.brightness ?? 120) / KBD_BRIGHT * 100);
+  f.idleSpeed ??= speed; f.pressSpeed ??= speed; f.idleBright ??= bright; f.pressBright ??= bright;
+  f.pressReach ??= 100; f.pressRandom ??= false;
+  f.own ||= {}; // posición → solo lo que esa tecla tiene distinto; lo demás sigue al general
   return f;
 };
-const kbdLook = (at) => { const f = kbdFx(); return f.own[at] || Object.fromEntries(KBD_LOOK.map((k) => [k, f[k]])); };
+const kbdLook = (at) => {
+  const f = kbdFx(), all = { ...f, ...f.own[at] };
+  return Object.fromEntries([...KBD_PART.idle, ...KBD_PART.press].map((k) => [k, all[k]]));
+};
+const kbdOwn = (at, part) => KBD_PART[part].some((k) => kbdFx().own[at]?.[k] !== undefined);
 const kbdFxSpec = () => {
-  const { on, speed, brightness } = kbdFx();
-  if (!on) return null;
-  const looks = Array.from({ length: 75 }, (_, at) => { const l = kbdLook(at); return { ...l, idleColor: ledRgb(l.idleColor), pressColor: ledRgb(l.pressColor) }; });
-  return { looks, speed, brightness };
+  if (!kbdFx().on) return null;
+  const all = Array.from({ length: 75 }, (_, at) => kbdLook(at));
+  // El teclado tiene un solo brillo: se pone el más alto y cada efecto baja desde ahí.
+  const top = Math.max(1, ...all.flatMap((l) => [l.idleBright, l.pressBright]));
+  const looks = all.map(({ idleBright, pressBright, ...l }) => ({ ...l, idleColor: ledRgb(l.idleColor, kbdWarm()), pressColor: ledRgb(l.pressColor, kbdWarm()),
+    idleLevel: Math.round(idleBright / top * 100), pressLevel: Math.round(pressBright / top * 100) }));
+  return { looks, white: whiteLed(kbdWarm()), brightness: Math.round(top * KBD_BRIGHT / 100) };
 };
 // Cambia los efectos de las teclas elegidas o, sin elegir, los generales.
 function setKbdLook(patch, wait = 0) {
   const f = kbdFx();
-  if (kbd.sel.size) for (const at of kbd.sel) f.own[at] = { ...kbdLook(at), ...patch };
+  if (kbd.sel.size) for (const at of kbd.sel) f.own[at] = { ...f.own[at], ...patch };
   setKbdFx(kbd.sel.size ? {} : patch, wait);
 }
 let kbdFxTimer = 0;
@@ -1533,16 +1565,15 @@ function kbdLed(at) {
   const rainbow = `hsl(${at % 15 * 24} 95% 55%)`, f = kbdFx();
   if (f.on) {
     const l = kbdLook(at);
-    return { off: '', keys: rgbToHex(kbd.state.config.colors[at]), rainbow, vortex: rainbow, fire: ['#FFB000', '#FF8000', '#FF5000', '#FF3000', '#FF1000'][4 - Math.floor(at / 15)] }[l.idle] ?? l.idleColor;
+    return { off: '', keys: kbdToScreen(kbd.state.config.colors[at]), rainbow, vortex: rainbow, fire: ['#FFB000', '#FF8000', '#FF5000', '#FF3000', '#FF1000'][4 - Math.floor(at / 15)] }[l.idle] ?? l.idleColor;
   }
   const l = kbd.draft.light, fx = KBD_FX.find(([id]) => id === l.effect);
-  return l.effect === 0 ? '' : l.effect === KBD_PAINT ? rgbToHex(kbd.draft.colors[at]) : !fx || fx[2] ? rgbToHex(l.color) : rainbow;
+  return l.effect === 0 ? '' : l.effect === KBD_PAINT ? kbdToScreen(kbd.draft.colors[at]) : !fx || fx[2] ? kbdToScreen(l.color) : rainbow;
 }
 function paintKeys() {
   const short = (v) => (v / 100).toLocaleString('es-CL', { minimumFractionDigits: 2 });
   const grid = $('#kbd-body .kbd-grid'), f = kbdFx();
   if (!grid) return;
-  grid.style.setProperty('--power', `${Math.round(35 + (f.on ? f : kbd.draft.light).brightness / KBD_BRIGHT * 65)}%`);
   document.querySelectorAll('.kbd-preset').forEach((b, i) => {
     const values = Object.entries(KBD_PRESETS[i][2]);
     b.setAttribute('aria-checked', String(kbdTarget().every((at) => values.every(([k, v]) => kbd.draft.keys[at][k] === v))));
@@ -1550,8 +1581,12 @@ function paintKeys() {
   for (const b of grid.querySelectorAll('.kbd-key')) {
     const at = +b.dataset.at, k = kbd.draft.keys[at], old = kbd.state.config.keys[at], numbers = kbd.tab === 'keys';
     b.setAttribute('aria-pressed', String(kbd.sel.has(at)));
-    if (!f.on || !kbd.colors) b.style.setProperty('--k', kbdLed(at) || 'transparent');
-    b.classList.toggle('own', kbd.tab === 'light' && f.on && !!f.own[at]);
+    if (!f.on || !kbd.colors) {
+      b.style.setProperty('--k', kbdLed(at) || 'transparent');
+      b.style.setProperty('--power', `${Math.round(35 + (f.on ? kbdLook(at).idleBright / 100 : kbd.draft.light.brightness / KBD_BRIGHT) * 65)}%`);
+    }
+    b.classList.toggle('own', kbd.tab === 'light' && f.on && kbdOwn(at, 'press'));
+    b.style.setProperty('--p', kbdLook(at).pressColor);
     b.querySelectorAll('small').forEach((n) => {
       const v = n.dataset.v, on = numbers && (v === 'actuation' || k.rapid);
       n.textContent = !on ? '' : v === 'rapid' ? '' : short(k[v]);
@@ -1578,7 +1613,12 @@ function showLive({ depth, colors }) {
     const at = +b.dataset.at, d = depth[at] || 0;
     if (d > 15 && d > (depth[deep] || 0)) deep = at;
     if (b.live !== d) { b.live = d; b.style.setProperty('--d', Math.min(1, d / 350)); b.classList.toggle('down', d > 15); }
-    if (kbd.colors) b.style.setProperty('--k', colors[at].some((v) => v > 6) ? rgbToHex(colors[at]) : 'transparent');
+    if (kbd.colors) {
+      // Una luz tenue se ve como un borde más suave, no más oscuro.
+      const top = Math.max(1, ...colors[at]);
+      b.style.setProperty('--k', kbdToScreen(colors[at].map((v) => Math.round(v / top * 255))));
+      b.style.setProperty('--power', `${Math.round(top / 255 * 100)}%`);
+    }
   }
   const sw = $('#kbd-body .kbd-switch');
   if (!sw || (deep < 0 && !sw.live)) return;
@@ -1638,37 +1678,65 @@ function renderKeyPanel() {
   paintKeys();
 }
 function renderDuoPanel() {
-  const f = kbdFx(), at = [...kbd.sel], look = at.length ? kbdLook(at[0]) : f, own = Object.keys(f.own).length;
+  const f = kbdFx(), at = [...kbd.sel], look = at.length ? kbdLook(at[0]) : f;
   const again = (focus) => { renderDuoPanel(); paintKeys(); $(focus)?.focus(); };
   const same = (field) => at.every((i) => kbdLook(i)[field] === look[field]);
   const choose = (id, label, list, field) => el('div', { class: 'kbd-modes', id, role: 'radiogroup', 'aria-label': label }, list.map(([value, name]) =>
     el('button', { class: 'seg', role: 'radio', 'aria-checked': String(look[field] === value && same(field)), onclick: () => { setKbdLook({ [field]: value }); again(`#${id} [aria-checked=true]`); } }, name)));
   const color = (field) => colorField(look[field], (hex, moving) => { setKbdLook({ [field]: hex }, moving ? 80 : 0); paintKeys(); if (!moving) renderDuoPanel(); }, { favorite: false });
   const warn = el('p', { class: 'kbd-warn' }, 'El fabricante avisa que con más de 60 % de brillo el teclado puede desconectarse.');
-  const pct = Math.round(f.brightness / KBD_BRIGHT * 100);
-  warn.hidden = pct <= 60;
-  const clear = at.length ? at.filter((i) => f.own[i]) : Object.keys(f.own);
+  const check = () => { warn.hidden = Math.max(...Array.from({ length: 75 }, (_, i) => kbdLook(i)).flatMap((l) => [l.idleBright, l.pressBright])) <= 60; };
+  check();
+  const range = (label, field, wait) => slider(label, look[field], (v) => { setKbdLook({ [field]: Math.round(v) }, wait); check(); if (field === 'idleBright') paintKeys(); });
+  // Quita lo propio de una parte: en las teclas elegidas o, sin elegir, en todas.
+  const reset = (part) => {
+    const keys = (at.length ? at : Object.keys(f.own)).filter((i) => kbdOwn(i, part));
+    return keys.length ? el('button', { class: 'ghost', onclick: () => {
+      for (const i of keys) { for (const k of KBD_PART[part]) delete f.own[i][k]; if (!Object.keys(f.own[i]).length) delete f.own[i]; }
+      setKbdFx({}); again(`#kbd-${part} [aria-checked=true]`);
+    } }, at.length ? 'Usar el general' : `Quitar el de ${keys.length === 1 ? '1 tecla' : `${keys.length} teclas`}`) : null;
+  };
+  const head = (title, part) => el('div', { class: 'kbd-part' }, el('h3', {}, title), reset(part));
+  const own = Object.keys(f.own).length;
   $('#kbd-light').replaceWith(el('div', { id: 'kbd-light', class: 'kbd-stack' },
-    el('div', { class: 'kbd-target with-presets' },
-      el('div', {}, el('h3', {}, at.length ? (at.length === 1 ? `Efectos de la tecla ${KBD_NAME[at[0]]}` : `Efectos de ${at.length} teclas`) : own ? 'Efectos del resto del teclado' : 'Efectos de todo el teclado'),
-        el('p', {}, at.length ? 'Solo cambian las teclas elegidas.' : own ? 'Las teclas con un punto tienen sus propios efectos y no cambian.' : 'Pulsa o arrastra sobre las teclas para darles otros efectos.')),
-      clear.length ? el('button', { class: 'ghost', onclick: () => { clear.forEach((i) => { delete f.own[i]; }); setKbdFx({}); again('#kbd-source [aria-checked=true]'); } }, at.length ? 'Usar los efectos generales' : 'Igualar todas') : null),
+    el('div', { class: 'kbd-target' },
+      el('h3', {}, at.length ? (at.length === 1 ? `Efectos de la tecla ${KBD_NAME[at[0]]}` : `Efectos de ${at.length} teclas`) : own ? 'Efectos del resto del teclado' : 'Efectos de todo el teclado'),
+      el('p', {}, at.length ? 'Lo que cambies aquí es solo para esas teclas; lo demás sigue al resto del teclado.' : 'Elige teclas para darles su propio color o efecto. El punto de una tecla es su color al pulsar.')),
     el('div', { class: 'kbd-combos', role: 'group', 'aria-label': 'Combinaciones listas' }, KBD_COMBOS.map(([name, idle, idleColor, press, pressColor], i) => {
-      const values = { idle, idleColor, press, pressColor };
-      return el('button', { class: 'kbd-combo', 'aria-pressed': String(KBD_LOOK.every((k) => look[k] === values[k] && same(k))), style: `--a:${idleColor};--b:${pressColor}`,
+      const values = { idle, idleColor, press, pressColor, pressRandom: false };
+      return el('button', { class: 'kbd-combo', 'aria-pressed': String(Object.keys(values).every((k) => look[k] === values[k] && same(k))), style: `--a:${idleColor};--b:${pressColor}`,
         onclick: () => { setKbdLook(values); again(`.kbd-combo:nth-child(${i + 1})`); } }, name);
     })),
     el('div', { class: 'kbd-cols' },
-      el('section', { class: 'kbd-card' }, el('h3', {}, 'En reposo'), choose('kbd-idle', 'Efecto en reposo', KBD_IDLE, 'idle'),
+      el('section', { class: 'kbd-card' }, head('En reposo', 'idle'), choose('kbd-idle', 'Efecto en reposo', KBD_IDLE, 'idle'),
         KBD_IDLE.find(([v]) => v === look.idle)[2] ? color('idleColor')
-          : el('p', { class: 'ro-note' }, look.idle === 'keys' ? 'Usa los colores guardados en el teclado. Para cambiarlos, vuelve a «Un efecto», pinta las teclas y guarda.' : look.idle === 'off' ? 'Sin luz hasta que pulses.' : 'Este efecto usa sus propios colores.')),
-      el('section', { class: 'kbd-card' }, el('h3', {}, 'Al pulsar'), choose('kbd-press', 'Efecto al pulsar', KBD_PRESS, 'press'),
-        el('p', { class: 'ro-note' }, KBD_PRESS_HELP[look.press]), look.press === 'prism' ? null : color('pressColor'))),
-    el('section', { class: 'kbd-card' }, el('h3', {}, 'Todo el teclado'),
-      el('div', { class: 'field two' },
-        slider('Brillo', pct, (v) => { warn.hidden = v <= 60; setKbdFx({ brightness: Math.round(v * KBD_BRIGHT / 100) }, 250); paintKeys(); }),
-        slider('Velocidad', f.speed, (v) => setKbdFx({ speed: Math.round(v) }, 80))), warn,
-      el('p', { class: 'ro-note' }, 'Los cambios se ven al momento, sin pulsar Guardar. Fly Hub tiene que seguir abierto, aunque sea en la bandeja: al salir, vuelven las luces guardadas en el teclado. Para reaccionar solo mira cuánto baja cada tecla, y no guarda lo que escribes.'))));
+          : el('p', { class: 'ro-note' }, look.idle === 'keys' ? 'Usa los colores guardados en el teclado. Para cambiarlos, vuelve a «Un efecto», pinta las teclas y guarda.' : look.idle === 'off' ? 'Sin luz hasta que pulses.' : 'Este efecto usa sus propios colores.'),
+        look.idle === 'off' ? null : range('Brillo', 'idleBright', 250),
+        ['off', 'keys', 'solid'].includes(look.idle) ? null : range('Velocidad', 'idleSpeed', 80)),
+      el('section', { class: 'kbd-card' }, head('Al pulsar', 'press'), choose('kbd-press', 'Efecto al pulsar', KBD_PRESS, 'press'),
+        el('p', { class: 'ro-note' }, KBD_PRESS_HELP[look.press]),
+        look.press === 'prism' ? null : el('div', { class: 'kbd-modes two', id: 'kbd-tint', role: 'radiogroup', 'aria-label': 'Color al pulsar' }, [[false, 'Un color'], [true, 'Uno distinto cada vez']].map(([value, name]) =>
+          el('button', { class: 'seg', role: 'radio', 'aria-checked': String(look.pressRandom === value && same('pressRandom')), onclick: () => { setKbdLook({ pressRandom: value }); again('#kbd-tint [aria-checked=true]'); } }, name))),
+        look.press === 'prism' || look.pressRandom ? null : color('pressColor'),
+        range('Brillo', 'pressBright', 250),
+        look.press === 'depth' ? null : range('Velocidad', 'pressSpeed', 80),
+        ['ripple', 'cross', 'prism'].includes(look.press) ? range('Alcance', 'pressReach', 80) : null)),
+    warn, kbdWhite(),
+    el('p', { class: 'ro-note' }, 'Los cambios se ven al momento, sin pulsar Guardar. Fly Hub tiene que seguir abierto, aunque sea en la bandeja: al salir, vuelven las luces guardadas en el teclado. Para reaccionar solo mira cuánto baja cada tecla, y no guarda lo que escribes.')));
+}
+// Cada teclado da un blanco algo distinto: se afina a ojo.
+function kbdWhite() {
+  const duo = kbdFx().on;
+  return el('section', { class: 'kbd-card kbd-wide' }, el('h3', {}, 'Blanco'),
+    slider('Tono', kbdWarm(), (v) => {
+      settings.keyboardWhite = v;
+      if (duo) { setKbdFx({}, 80); return; }
+      kbdEdit((d) => {
+        d.colors = d.colors.map((c) => (isLedWhite(c) ? whiteLed(v) : c));
+        if (isLedWhite(d.light.color)) d.light.color = whiteLed(v);
+      });
+    }, duo ? null : saveSettings),
+    el('p', { class: 'ro-note' }, `Si el blanco se ve celeste, súbelo. Si se ve amarillento, bájalo.${duo ? '' : ' Cambia todas las teclas blancas; pulsa Guardar para verlo en el teclado.'}`));
 }
 function renderLightPanel() {
   if (kbdFx().on) { renderDuoPanel(); return; }
@@ -1686,16 +1754,16 @@ function renderLightPanel() {
   if (l.effect === 0) look.append(el('p', { class: 'ro-note' }, 'Las luces están apagadas. Elige un efecto para encenderlas.'));
   else {
     if (paint) look.append(at.length
-      ? colorField(rgbToHex(kbd.draft.colors[at[0]]), (hex, moving) => { kbdEdit((d) => at.forEach((i) => { d.colors[i] = hexToRgb(hex); })); if (!moving) renderLightPanel(); }, { favorite: false })
+      ? colorField(kbdToScreen(kbd.draft.colors[at[0]]), (hex, moving) => { kbdEdit((d) => at.forEach((i) => { d.colors[i] = kbdToLed(hex); })); if (!moving) renderLightPanel(); }, { favorite: false })
       : el('p', { class: 'ro-note' }, 'Elige en el teclado las teclas que quieres pintar y después su color. Repite con otras teclas para usar otro color.'));
-    else if (color) look.append(colorField(rgbToHex(l.color), (hex, moving) => { set({ color: hexToRgb(hex) }); if (!moving) renderLightPanel(); }, { favorite: false }));
+    else if (color) look.append(colorField(kbdToScreen(l.color), (hex, moving) => { set({ color: kbdToLed(hex) }); if (!moving) renderLightPanel(); }, { favorite: false }));
     else look.append(el('p', { class: 'ro-note' }, 'Este efecto usa sus propios colores.'));
     const row = el('div', { class: 'field two' }, slider('Brillo', pct(l.brightness, KBD_BRIGHT), (v) => { set({ brightness: Math.round(v * KBD_BRIGHT / 100) }); bright(v); }));
     if (speed) row.append(slider('Velocidad', pct(l.speed, 255), (v) => set({ speed: Math.max(1, Math.round(v * 255 / 100)) })));
     look.append(row, warn);
   }
   const box = el('div', { id: 'kbd-light', class: 'kbd-cols' },
-    el('section', { class: 'kbd-card' }, el('h3', {}, 'Efecto'), modes), look);
+    el('section', { class: 'kbd-card' }, el('h3', {}, 'Efecto'), modes), look, kbdWhite());
   box.inert = !kbd.state.writable;
   $('#kbd-light').replaceWith(box);
 }

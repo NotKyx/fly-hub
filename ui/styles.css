@@ -489,13 +489,16 @@ details.advanced[open] summary svg{transform:rotate(180deg)}
 .kbd-legend [data-v=rapid]{--dot:var(--ink)}
 .kbd-legend [data-v=rapid]::before{height:12px;border-radius:0}
 .kbd-key:hover{background-color:#f1f4fc}
-.kbd-key.own::before{content:"";position:absolute;top:5px;right:5px;width:6px;height:6px;border-radius:50%;background:#1d2a33}
+.kbd-key.own::before{content:"";position:absolute;top:5px;right:5px;width:8px;height:8px;border-radius:50%;background:var(--p,#1d2a33);box-shadow:0 0 0 1.5px #1d2a33}
 .kbd-key[aria-pressed=true]{color:#fff;background:#24505f}
 .kbd-key[aria-pressed=true] [data-v=actuation]{color:#ffb3b6}
 .kbd-key[aria-pressed=true] [data-v=press]{color:#b9d0ff}
 .kbd-key[aria-pressed=true] [data-v=release]{color:#a2ecc2}
 .kbd-key[aria-pressed=true] [data-v=rapid]{background:#fff}
-.kbd-key[aria-pressed=true].own::before{background:#fff}
+.kbd-key[aria-pressed=true].own::before{box-shadow:0 0 0 1.5px #fff}
+.kbd-wide{grid-column:1/-1}
+.kbd-part{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:30px}
+.kbd-part .ghost{height:30px;padding-inline:10px;font-size:12px}
 .kbd-combos{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:6px}
 .kbd-combo{display:grid;gap:5px;padding:6px 8px;font-size:12px;font-weight:600;border:1px solid var(--line);border-radius:9px;transition:background .16s var(--ease),border-color .16s var(--ease)}
 .kbd-combo::before{content:"";height:7px;border-radius:4px;background:linear-gradient(90deg,var(--a) 55%,var(--b) 55%)}
@@ -549,6 +552,7 @@ details.advanced[open] summary svg{transform:rotate(180deg)}
 .sw-scale{fill:none;stroke:var(--faint);stroke-width:1.5}
 .sw-mark{stroke:var(--turquoise);stroke-width:3}
 .kbd-modes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.kbd-modes.two{grid-template-columns:repeat(2,minmax(0,1fr))}
 .kbd-modes .seg{height:auto;min-height:34px;padding:5px 8px;font-size:12px;line-height:1.25}
 .kbd-warn{padding:8px 12px;font-size:12.5px;color:var(--warn);background:rgba(255,207,138,.08);border-radius:8px}
 .kbd-foot{display:flex;align-items:center;gap:12px;padding-top:14px;border-top:1px solid var(--line)}
