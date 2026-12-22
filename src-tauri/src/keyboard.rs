@@ -22,7 +22,8 @@ const USAGE: u16 = 0x61;
 const TESTED: &[&str] = &["1.06"];
 
 /// Matriz de 5 filas por 15 columnas. Algunas posiciones no tienen tecla.
-pub const KEYS: usize = 75;
+pub const KEYS: usize = COLUMNS * 5;
+const COLUMNS: usize = 15;
 const REPORT: usize = 32;
 const TIMEOUT: Duration = Duration::from_millis(1000);
 /// Lo que tarda el teclado en borrar o guardar su memoria.
@@ -37,6 +38,10 @@ const DEAD_ZONE: u8 = 0x0B;
 const ACTUATION: u8 = 0x0D;
 const RAPID: u8 = 0x0E;
 const LIGHT: u8 = 0x41;
+/// Color de cada tecla: se ve en el efecto 1 («Por tecla»). Se escribe, se lee y se guarda aparte.
+const LAMP_SET: u8 = 0x42;
+const LAMP_GET: u8 = 0x45;
+const LAMP_SAVE: u8 = 0x12;
 
 const TRAVEL: std::ops::RangeInclusive<u16> = 10..=350;
 const RAPID_TRAVEL: std::ops::RangeInclusive<u16> = 2..=350;
@@ -69,6 +74,9 @@ pub struct Config {
     pub dead_press: u16,
     pub dead_release: u16,
     pub light: Light,
+    /// Color de cada tecla. Vacío solo en copias hechas antes de que Fly Hub los leyera.
+    #[serde(default)]
+    pub colors: Vec<[u8; 3]>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -102,7 +110,8 @@ fn word(b: &[u8], at: usize) -> u16 {
 /// Cuántos bytes repite la respuesta para saber que corresponde a ese mensaje.
 fn echo_len(request: &[u8; REPORT]) -> usize {
     match (request[0], request[2]) {
-        (LIGHT_GET | LIGHT_SET, _) => 2,
+        (LIGHT_GET | LIGHT_SET, _) => if request[1] == LIGHT { 2 } else { 5 },
+        (SET, LAMP_SAVE) => 3,
         (GET | SET, ACTUATION | RAPID) => 8,
         (GET | SET, DEAD_ZONE) => 3,
         _ => 2,
@@ -150,11 +159,19 @@ pub fn read_config(link: &mut dyn Link) -> Result<Config, String> {
         .collect();
     let dead = link.exchange(&packet(&[GET, CUSTOM, DEAD_ZONE]))?;
     let l = link.exchange(&packet(&[LIGHT_GET, LIGHT]))?;
+    let mut colors = Vec::with_capacity(KEYS);
+    for start in (0..KEYS).step_by(COLUMNS) {
+        for (col, n) in [(0, 8), (8, COLUMNS - 8)] {
+            let r = link.exchange(&packet(&[LIGHT_GET, LAMP_GET, (start / COLUMNS) as u8, col, n as u8]))?;
+            colors.extend(r[5..5 + n * 3].chunks(3).map(|c| sent_color([c[0], c[1], c[2]])));
+        }
+    }
     Ok(Config {
         keys,
         dead_press: word(&dead, 3),
         dead_release: word(&dead, 5),
         light: Light { effect: l[2], speed: l[4], color: full_color([l[5], l[6], l[7]]), brightness: l[8] },
+        colors,
     })
 }
 
@@ -165,19 +182,38 @@ fn full_color(c: [u8; 3]) -> [u8; 3] {
     if max == 0 { [255; 3] } else { c.map(|v| ((v as u32 * 255 + max / 2) / max) as u8) }
 }
 
+/// El color de una tecla vuelve con la curva de luminosidad CIE 1931 aplicada a su intensidad: aquí
+/// se deshace. Sin esto, cada vez que se restaurara un color oscuro quedaría más oscuro.
+fn sent_color(c: [u8; 3]) -> [u8; 3] {
+    let max = f64::from(c.into_iter().max().unwrap_or(0));
+    if max == 0.0 {
+        return c;
+    }
+    let y = max / 255.0;
+    let light = if y > 0.008856 { 116.0 * y.cbrt() - 16.0 } else { 903.3 * y };
+    c.map(|v| (f64::from(v) * light * 2.55 / max).round().min(255.0) as u8)
+}
+
+fn near(a: [u8; 3], b: [u8; 3], margin: u8) -> bool {
+    a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= margin)
+}
+
 /// Si lo leído es lo pedido. El color vuelve redondeado, y con poco brillo ya no se distingue.
 fn matches(got: &Config, want: &Config) -> bool {
     let (g, w) = (&got.light, &want.light);
-    let close = g.brightness < 100 || g.color.iter().zip(full_color(w.color)).all(|(a, b)| a.abs_diff(b) <= 12);
-    close
-        && (g.effect, g.speed, g.brightness) == (w.effect, w.speed, w.brightness)
+    let close = g.brightness < 100 || near(g.color, full_color(w.color), 12);
+    // Apagado, el teclado no guarda ni el color ni el brillo.
+    let light = g.effect == w.effect && (w.effect == 0 || (close && (g.speed, g.brightness) == (w.speed, w.brightness)));
+    light
+        && got.colors.len() == want.colors.len()
+        && got.colors.iter().zip(&want.colors).all(|(a, b)| near(*a, *b, 16))
         && got.keys == want.keys
         && (got.dead_press, got.dead_release) == (want.dead_press, want.dead_release)
 }
 
 /// Solo acepta valores que ofrece el fabricante, salvo los que el teclado ya tenía.
 fn validate(new: &Config, now: &Config) -> Result<(), String> {
-    if new.keys.len() != KEYS || now.keys.len() != KEYS {
+    if [new.keys.len(), now.keys.len(), new.colors.len(), now.colors.len()] != [KEYS; 4] {
         return Err("La configuración del teclado está incompleta.".into());
     }
     let ok = |v: u16, old: u16, range: &std::ops::RangeInclusive<u16>| v == old || (range.contains(&v) && v % 2 == 0);
@@ -212,6 +248,15 @@ fn write_diff(link: &mut dyn Link, new: &Config, now: &Config) -> Result<(), Str
         link.exchange(&packet(&[SET, CUSTOM, DEAD_ZONE, p[0], p[1], r[0], r[1]]))?;
         link.settle();
     }
+    let painted: Vec<usize> = (0..KEYS).filter(|i| new.colors[*i] != now.colors[*i]).collect();
+    if !painted.is_empty() {
+        for i in painted {
+            let [r, g, b] = new.colors[i];
+            link.exchange(&packet(&[LIGHT_SET, LAMP_SET, (i / COLUMNS) as u8, (i % COLUMNS) as u8, 1, r, g, b]))?;
+        }
+        link.exchange(&packet(&[SET, CUSTOM, LAMP_SAVE]))?;
+        link.settle();
+    }
     if new.light != now.light {
         let l = &new.light;
         link.exchange(&packet(&[LIGHT_SET, LIGHT, l.effect, 0, l.speed, l.color[0], l.color[1], l.color[2], l.brightness]))?;
@@ -231,12 +276,15 @@ fn load_backup(dir: &Path) -> Result<Config, String> {
 
 /// Guarda la configuración original una sola vez: nunca se reemplaza con una ya modificada.
 fn ensure_backup(dir: &Path, now: &Config) -> Result<(), String> {
-    if load_backup(dir).is_ok() {
-        return Ok(());
-    }
+    let now = match load_backup(dir) {
+        // Copia de antes de los colores por tecla: solo le faltan esos, que nadie ha cambiado aún.
+        Ok(old) if old.colors.is_empty() => Config { colors: now.colors.clone(), ..old },
+        Ok(_) => return Ok(()),
+        Err(_) => now.clone(),
+    };
     let fail = |e: std::io::Error| format!("No se cambió nada: no se pudo guardar la copia del teclado ({e}).");
     std::fs::create_dir_all(dir).map_err(fail)?;
-    let text = serde_json::to_string_pretty(now).map_err(|e| e.to_string())?;
+    let text = serde_json::to_string_pretty(&now).map_err(|e| e.to_string())?;
     let tmp = dir.join("keyboard-backup.json.tmp");
     std::fs::write(&tmp, text).map_err(fail)?;
     std::fs::rename(&tmp, backup_path(dir)).map_err(fail)
@@ -279,7 +327,10 @@ fn write(link: &mut dyn Link, dir: &Path, new: &Config, original: bool) -> Resul
 }
 
 pub fn restore(link: &mut dyn Link, dir: &Path) -> Result<State, String> {
-    let original = load_backup(dir)?;
+    let mut original = load_backup(dir)?;
+    if original.colors.is_empty() {
+        original.colors = read_config(link)?.colors;
+    }
     write(link, dir, &original, true)
 }
 
@@ -403,6 +454,8 @@ mod tests {
         pending: Vec<u8>,
         dead: [u8; 4],
         light: [u8; 7],
+        lamps: Vec<[u8; 3]>,
+        saved_lamps: Vec<[u8; 3]>,
         writes: usize,
         /// Falla en esa escritura (contando desde 1).
         fail_at: usize,
@@ -417,10 +470,20 @@ mod tests {
                 pending: vec![],
                 dead: [0, 16, 0, 20],
                 light: [3, 0, 90, 0, 78, 156, 210],
+                lamps: vec![[21, 219, 255]; KEYS],
+                saved_lamps: vec![[21, 219, 255]; KEYS],
                 writes: 0,
                 fail_at: 0,
             }
         }
+    }
+
+    /// Cómo devuelve el teclado un color: con la curva de luminosidad.
+    fn returned(c: [u8; 3]) -> [u8; 3] {
+        let max = f64::from(*c.iter().max().unwrap());
+        let l = max / 2.55;
+        let y = if l > 8.0 { ((l + 16.0) / 116.0).powi(3) } else { l / 903.3 };
+        if max == 0.0 { c } else { c.map(|v| (f64::from(v) / max * y * 255.0).round() as u8) }
     }
 
     impl Link for Fake {
@@ -440,6 +503,12 @@ mod tests {
                 (SET, CUSTOM, DEAD_ZONE) => self.dead.copy_from_slice(&q[3..7]),
                 (LIGHT_GET, LIGHT, _) => r[2..9].copy_from_slice(&self.light),
                 (LIGHT_SET, LIGHT, _) => self.light.copy_from_slice(&q[2..9]),
+                (LIGHT_GET, LAMP_GET, row) => for i in 0..q[4] as usize {
+                    let c = returned(self.lamps[row as usize * COLUMNS + q[3] as usize + i]);
+                    r[5 + i * 3..8 + i * 3].copy_from_slice(&c);
+                },
+                (LIGHT_SET, LAMP_SET, row) => self.lamps[row as usize * COLUMNS + q[3] as usize] = [q[5], q[6], q[7]],
+                (SET, CUSTOM, LAMP_SAVE) => self.saved_lamps = self.lamps.clone(),
                 (GET, CUSTOM, t) => {
                     let (w, table) = if t == ACTUATION { (2, &self.act) } else { (5, &self.rapid) };
                     r[8..8 + n * w].copy_from_slice(&table[at * w..(at + n) * w]);
@@ -507,6 +576,51 @@ mod tests {
         assert!(!matches(&with([255, 0, 0], 210), &with([0, 128, 255], 210)));
         assert!(!matches(&with([0, 128, 255], 200), &with([0, 128, 255], 210)));
         assert!(matches(&with([255, 0, 0], 4), &with([0, 128, 255], 4)));
+        let off = |color| { let mut c = with(color, 210); c.light.effect = 0; c };
+        assert!(matches(&off([255, 0, 0]), &off([0, 128, 255])));
+        assert!(!matches(&with([255, 0, 0], 210), &off([255, 0, 0])));
+    }
+
+    #[test]
+    fn paints_keys_and_restores_their_colors() {
+        // Lo que devolvió un teclado real al pedirle 1182C9, y un color pleno.
+        assert!(near(sent_color([0x0C, 0x57, 0x8C]), [0x11, 0x82, 0xC9], 6));
+        assert_eq!(sent_color([21, 219, 255]), [21, 219, 255]);
+        assert_eq!(sent_color([0; 3]), [0; 3]);
+        let (mut k, dir) = (Fake::new(), temp("paint"));
+        k.lamps[3] = [40, 20, 60];
+        let original = read_config(&mut k).unwrap();
+        let mut c = original.clone();
+        for i in [3, 17, 74] {
+            c.colors[i] = [255, 64, 0];
+        }
+        assert_eq!(save(&mut k, &dir, &c).unwrap().config, c);
+        assert_eq!(k.writes, 4); // tres teclas y guardar
+        assert_eq!(k.saved_lamps, k.lamps);
+        assert_eq!(k.lamps[16], [21, 219, 255]);
+        restore(&mut k, &dir).unwrap();
+        assert!(near(k.saved_lamps[3], [40, 20, 60], 2));
+        assert_eq!(k.saved_lamps[74], [21, 219, 255]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn completes_a_backup_made_before_key_colors() {
+        let (mut k, dir) = (Fake::new(), temp("old"));
+        let first = read_config(&mut k).unwrap();
+        let mut old = serde_json::to_value(&first).unwrap();
+        old.as_object_mut().unwrap().remove("colors");
+        old["deadPress"] = 40.into();
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(backup_path(&dir), old.to_string()).unwrap();
+        // Restaurar una copia sin colores deja los que tiene el teclado.
+        assert_eq!(restore(&mut k, &dir).unwrap().config.colors, first.colors);
+        let mut c = read_config(&mut k).unwrap();
+        c.colors[0] = [255, 0, 0];
+        save(&mut k, &dir, &c).unwrap();
+        let b = load_backup(&dir).unwrap();
+        assert_eq!((b.dead_press, b.colors), (40, first.colors));
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -547,6 +661,7 @@ mod tests {
             bad(&|c| c.light.effect = 200),
             bad(&|c| c.light.brightness = 211),
             bad(&|c| { c.keys.pop(); }),
+            bad(&|c| { c.colors.pop(); }),
         ] {
             assert!(save(&mut k, &dir, &c).is_err());
         }

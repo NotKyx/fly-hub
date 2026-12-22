@@ -482,7 +482,9 @@ details.advanced[open] summary svg{transform:rotate(180deg)}
 .kbd-grid[data-light] .kbd-key{height:44px;grid-template-rows:0 1fr 0}
 .kbd-grid[data-light=color] .kbd-key{background:color-mix(in srgb,var(--glow) var(--power),var(--bg))}
 .kbd-grid[data-light=rainbow] .kbd-key{background:color-mix(in srgb,hsl(var(--h) 90% 60%) var(--power),var(--bg))}
-.kbd-grid[data-light=color] span,.kbd-grid[data-light=rainbow] span{color:#fff;text-shadow:0 0 3px #000,0 0 3px #000}
+.kbd-grid[data-light=keys] .kbd-key{background:color-mix(in srgb,var(--k) var(--power),var(--bg))}
+.kbd-grid[data-light] .kbd-key[aria-pressed=true]{border-color:#fff;box-shadow:inset 0 0 0 2px #fff,inset 0 0 0 4px var(--bg)}
+.kbd-grid[data-light=keys] span,.kbd-grid[data-light=color] span,.kbd-grid[data-light=rainbow] span{color:#fff;text-shadow:0 0 3px #000,0 0 3px #000}
 .kbd-cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;align-items:stretch}
 .kbd-card{display:grid;gap:12px;align-content:start;padding:14px 18px;background:var(--surface-2);border:1px solid var(--line);border-radius:12px}
 .kbd-card h3,.kbd-target h3{margin:0;font-size:15px;font-weight:600}
@@ -495,7 +497,7 @@ details.advanced[open] summary svg{transform:rotate(180deg)}
 .kbd-preset span{font-size:11.5px;color:var(--muted)}
 .kbd-preset:hover{border-color:var(--hud-text)}
 .kbd-preset[aria-checked=true]{border-color:var(--turquoise);background:rgba(101,222,213,.12)}
-.kbd-act{grid-template-columns:56px 1fr;gap:18px;align-items:center;align-content:center}
+.kbd-act{grid-template-columns:132px 1fr;gap:18px;align-items:center;align-content:center}
 .kbd-mm{display:grid;gap:4px;min-width:0;align-content:start}
 .kbd-mm-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px}
 .kbd-mm-head strong{font-size:13.5px;font-weight:600}
@@ -503,10 +505,20 @@ details.advanced[open] summary svg{transform:rotate(180deg)}
 .kbd-stepper output{min-width:64px;text-align:center;font-size:13px;font-weight:600}
 .kbd-step{width:30px;height:30px;font-size:16px;color:var(--muted);border-radius:7px;transition:background .16s var(--ease),color .16s var(--ease)}
 .kbd-step:hover{background:var(--raise);color:var(--ink)}
-/* Tecla vista de lado: baja hasta el punto elegido. */
-.kbd-switch{position:relative;height:108px;border:1px solid var(--line);border-radius:10px;background:var(--bg);overflow:hidden}
-.kbd-switch i{position:absolute;left:9px;right:9px;top:8px;height:24px;border-radius:5px 5px 3px 3px;background:var(--blue);transform:translateY(calc(var(--d) * 66px));transition:transform .2s var(--ease)}
-.kbd-switch b{position:absolute;left:0;right:0;top:32px;height:2px;background:var(--turquoise);transform:translateY(calc(var(--d) * 66px));transition:transform .2s var(--ease)}
+/* Interruptor: el vástago baja hasta el punto elegido (34 unidades de recorrido). */
+.kbd-switch svg{display:block;width:100%;height:auto;stroke:none;overflow:visible}
+.sw-stem,.sw-mark,.sw-spring{transition:transform .2s var(--ease)}
+.sw-stem,.sw-mark{transform:translateY(calc(var(--d) * 34px))}
+.sw-spring{fill:none;stroke:#b9c6cc;stroke-width:2.4;transform-origin:0 110px;transform:scaleY(calc(1 - var(--d) * .8))}
+.sw-white{fill:#f4f7f8}
+.sw-side{fill:#c9d4d9}
+.sw-glass{fill:rgba(194,223,248,.24);stroke:rgba(231,251,255,.5);stroke-width:1.2}
+.sw-shine{fill:rgba(255,255,255,.28)}
+.sw-base{fill:#a9e3d0}
+.sw-base-dark{fill:#7cc4ae}
+.sw-clip{fill:rgba(231,251,255,.55)}
+.sw-scale{fill:none;stroke:var(--line);stroke-width:2}
+.sw-mark{stroke:var(--turquoise);stroke-width:3}
 .kbd-modes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
 .kbd-modes .seg{height:auto;min-height:34px;padding:5px 8px;font-size:12px;line-height:1.25}
 .kbd-warn{padding:8px 12px;font-size:12.5px;color:var(--warn);background:rgba(255,207,138,.08);border-radius:8px}
@@ -522,8 +534,7 @@ details.advanced[open] summary svg{transform:rotate(180deg)}
   .kbd-key small{font-size:9.5px;line-height:11px;letter-spacing:-.03em}
   .kbd-grid[data-light] .kbd-key{height:36px}
   .kbd-card{padding:10px 14px}
-  .kbd-act{grid-template-columns:44px 1fr}
-  .kbd-switch{height:92px}
+  .kbd-act{grid-template-columns:104px 1fr}
   .kbd-step{width:24px;height:26px}
   .kbd-stepper output{min-width:58px;font-size:12px}
   .kbd-mm-head{gap:6px}

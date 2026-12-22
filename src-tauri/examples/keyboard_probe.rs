@@ -22,7 +22,7 @@ fn main() -> Result<(), String> {
     let original = &before.config;
     let mut failed = false;
     // Cada ajuste por separado: si uno falla se sabe cuál, y qué valor dejó el teclado.
-    for name in ["actuación", "rapid trigger", "zona muerta", "brillo", "rojo", "azul", "naranja tenue", "respiración", "apagado"] {
+    for name in ["actuación", "rapid trigger", "zona muerta", "brillo", "rojo", "azul", "naranja tenue", "respiración", "apagado", "tecla naranja", "tecla azul oscura"] {
         let mut c = original.clone();
         match name {
             "actuación" => c.keys[at].actuation = step(c.keys[at].actuation),
@@ -33,6 +33,8 @@ fn main() -> Result<(), String> {
             "naranja tenue" => (c.light.color, c.light.brightness) = ([255, 64, 0], 30),
             "respiración" => (c.light.effect, c.light.speed) = (6, 200),
             "apagado" => c.light.effect = 0,
+            "tecla naranja" => c.colors[at] = [255, 64, 0],
+            "tecla azul oscura" => c.colors[at] = [10, 40, 90],
             _ => c.light.brightness = if c.light.brightness > 100 { c.light.brightness - 10 } else { c.light.brightness + 10 },
         }
         let result = save(&mut usb, dir, &c);
@@ -44,10 +46,12 @@ fn main() -> Result<(), String> {
                 println!("  tecla {i}: pedido {w:?}, quedó {g:?}");
             }
             println!("  zonas pedidas {}/{}, quedaron {}/{}", c.dead_press, c.dead_release, got.dead_press, got.dead_release);
+            println!("  color pedido {:?}, quedó {:?}", c.colors[at], got.colors[at]);
             println!("  luz pedida {:?}, quedó {:?}", c.light, got.light);
         }
     }
-    let after = restore(&mut usb, dir)?;
+    restore(&mut usb, dir)?;
+    let after = read(&mut usb, dir)?;
     println!("restaurado igual que al principio: {}", after.config == *original);
     if failed { Err("Algún ajuste no quedó como se pidió.".into()) } else { Ok(()) }
 }

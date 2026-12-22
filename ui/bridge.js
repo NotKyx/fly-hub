@@ -76,6 +76,7 @@
   const demoKeyboard = new URLSearchParams(location.search).get('teclado');
   const keyboardOriginal = {
     keys: Array.from({ length: 75 }, () => ({ actuation: 150, rapid: 1, press: 50, release: 50 })),
+    colors: Array.from({ length: 75 }, (_, i) => (i % 15 < 7 ? [21, 219, 255] : [255, 255, 255])),
     deadPress: 16, deadRelease: 16, light: { effect: 3, speed: 90, color: [0, 224, 200], brightness: 210 },
   };
   const keyboard = { version: demoKeyboard === 'version' ? '1.07' : '1.06', writable: demoKeyboard !== 'version', backup: false, config: keyboardOriginal };
