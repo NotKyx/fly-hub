@@ -23,7 +23,7 @@ fn main() -> Result<(), String> {
             idle: Idle::Breathing, idle_color: [0, 90, 255], idle_speed: 30, idle_level: 60,
             press: Press::Fade, press_color: [255, 60, 0], press_random: false, press_speed: 80, press_level: 100, press_reach: 100,
         };
-        let spec = |look| Spec { looks: vec![look; before.config.keys.len()], white: [255, 217, 191], brightness: before.config.light.brightness };
+        let spec = |look| Spec { looks: vec![look; before.config.keys.len()], white: [255, 131, 110], brightness: before.config.light.brightness };
         let fx = Fx::start(spec(look), dir.to_path_buf(), Some(usb))?;
         std::thread::sleep(wait);
         for (idle, press) in [(Idle::Aurora, Press::Ripple), (Idle::Fire, Press::Prism), (Idle::Stars, Press::Cross), (Idle::Vortex, Press::Heat)] {

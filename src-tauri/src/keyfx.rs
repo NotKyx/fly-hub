@@ -135,11 +135,11 @@ fn blend(idle: Rgb, press: Rgb, k: f32) -> Rgb {
     if k < TURN { mix(idle, [0; 3], k / TURN) } else { mix([0; 3], press, k) }
 }
 
-/// Blanco, corregido o no: los tonos entre [255, 255, 255] y [255, 178, 128]. Igual que en `ui/app.js`.
+/// Blanco, corregido o no: los tonos entre [255, 255, 255] y [255, 89, 61]. Igual que en `ui/app.js`.
 fn is_white(c: Rgb) -> bool {
     let top = f32::from(c[0]);
-    let (g, warm) = (f32::from(c[1]) / top, (1.0 - f32::from(c[2]) / top) / 0.5);
-    c[0] > 0 && c[0] >= c[1].max(c[2]) && warm <= 1.05 && (g - (1.0 - 0.3 * warm)).abs() < 0.025
+    let (g, warm) = (f32::from(c[1]) / top, (1.0 - f32::from(c[2]) / top) / 0.76);
+    c[0] > 0 && c[0] >= c[1].max(c[2]) && warm <= 1.05 && (g - (1.0 - 0.65 * warm)).abs() < 0.025
 }
 
 fn hue(h: f32) -> Rgb {
@@ -440,7 +440,7 @@ mod tests {
     };
 
     fn spec(look: Look) -> Spec {
-        Spec { looks: vec![look; KEYS], white: [255, 217, 191], brightness: 120 }
+        Spec { looks: vec![look; KEYS], white: [255, 131, 110], brightness: 120 }
     }
 
     fn pressed(at: usize, depth: u16) -> [u16; KEYS] {
@@ -573,9 +573,9 @@ mod tests {
     #[test]
     fn painted_whites_use_the_corrected_white() {
         let mut own = vec![[22, 223, 255]; KEYS];
-        (own[1], own[2], own[3]) = ([255; 3], [255, 234, 220], [255, 0, 0]);
+        (own[1], own[2], own[3]) = ([255; 3], [255, 172, 158], [255, 0, 0]);
         let f = Scene::new().frame(&spec(Look { idle: Idle::Keys, ..LOOK }), &own, &[0; KEYS], 0.0);
-        assert_eq!(f[..4], [[22, 223, 255], [255, 217, 191], [255, 217, 191], [255, 0, 0]]);
+        assert_eq!(f[..4], [[22, 223, 255], [255, 131, 110], [255, 131, 110], [255, 0, 0]]);
         assert!(!is_white([0; 3]) && !is_white([255, 255, 0]) && !is_white([255, 100, 100]));
     }
 

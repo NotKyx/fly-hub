@@ -155,8 +155,9 @@ const rgbToHex = ([r, g, b]) => '#' + [r, g, b].map((v) => Math.round(Math.max(0
 // Se baja lo que acompaña al canal más fuerte; los colores puros y el brillo no cambian.
 // Además su blanco tira a celeste: se le quita verde y azul según `warm` (0 frío, 100 cálido),
 // en proporción a lo blanco que sea el color.
-const WHITE = 50;
-const whiteLed = (warm) => [255, Math.round(255 * (1 - 0.3 * warm / 100)), Math.round(255 * (1 - 0.5 * warm / 100))];
+// Los LED del teclado tiran mucho más a celeste: su valor inicial sale de medir una foto.
+const WHITE = 25, KBD_WHITE = 75;
+const whiteLed = (warm) => [255, Math.round(255 * (1 - 0.65 * warm / 100)), Math.round(255 * (1 - 0.76 * warm / 100))];
 const ledRgb = (hex, warm = settings.white ?? WHITE) => {
   const c = hexToRgb(hex), top = Math.max(...c);
   if (!top) return c;
@@ -164,12 +165,12 @@ const ledRgb = (hex, warm = settings.white ?? WHITE) => {
   return pure.map((v, i) => Math.round(v * (1 - pale * (1 - white[i] / 255))));
 };
 // El teclado guarda sus colores: aquí se reconoce su blanco, ya corregido o no, para mostrarlo blanco.
-const kbdWarm = () => settings.keyboardWhite ?? WHITE;
+const kbdWarm = () => settings.keyboardWarm ?? KBD_WHITE;
 const isLedWhite = (c) => {
   const top = Math.max(...c);
   if (!top || c[0] < top) return false;
-  const [, g, b] = c.map((v) => v / top), warm = (1 - b) / 0.5;
-  return warm <= 1.05 && Math.abs(g - (1 - 0.3 * warm)) < 0.025;
+  const [, g, b] = c.map((v) => v / top), warm = (1 - b) / 0.76;
+  return warm <= 1.05 && Math.abs(g - (1 - 0.65 * warm)) < 0.025;
 };
 const kbdToScreen = (c) => (isLedWhite(c) ? '#FFFFFF' : rgbToHex(c));
 const kbdToLed = (hex) => (hex.toUpperCase() === '#FFFFFF' ? whiteLed(kbdWarm()) : hexToRgb(hex));
@@ -1729,7 +1730,7 @@ function kbdWhite() {
   const duo = kbdFx().on;
   return el('section', { class: 'kbd-card kbd-wide' }, el('h3', {}, 'Blanco'),
     slider('Tono', kbdWarm(), (v) => {
-      settings.keyboardWhite = v;
+      settings.keyboardWarm = v;
       if (duo) { setKbdFx({}, 80); return; }
       kbdEdit((d) => {
         d.colors = d.colors.map((c) => (isLedWhite(c) ? whiteLed(v) : c));
