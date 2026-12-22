@@ -41,6 +41,9 @@
     startWithWindows: () => invoke('start_with_windows'),
     setStartWithWindows: (enabled) => invoke('set_start_with_windows', { enabled }),
     legacyAppSettings: () => invoke('legacy_app_settings'),
+    keyboardRead: () => invoke('keyboard_read'),
+    keyboardSave: (config) => invoke('keyboard_save', { config }),
+    keyboardRestore: () => invoke('keyboard_restore'),
   };
 
   // ---------- Demostración (solo navegador) ----------
@@ -68,6 +71,14 @@
   const demoPawnio = new URLSearchParams(location.search).get('pawnio');
   let pawnioReady = !demoPawnio;
   let pawnioCb = () => {};
+
+  // ?teclado=no, ?teclado=version o ?teclado=error: para revisar esos casos.
+  const demoKeyboard = new URLSearchParams(location.search).get('teclado');
+  const keyboardOriginal = {
+    keys: Array.from({ length: 75 }, () => ({ actuation: 150, rapid: 1, press: 50, release: 50 })),
+    deadPress: 16, deadRelease: 16, light: { effect: 3, speed: 90, color: [0, 224, 200], brightness: 210 },
+  };
+  const keyboard = { version: demoKeyboard === 'version' ? '1.07' : '1.06', writable: demoKeyboard !== 'version', backup: false, config: keyboardOriginal };
 
   const demo = {
     demo: true,
@@ -150,6 +161,14 @@
     setTrayMode: async () => {},
     startWithWindows: async () => demoStart,
     setStartWithWindows: async (on) => { await wait(200); demoStart = on; },
+    keyboardRead: async () => (demoKeyboard === 'no' ? null : structuredClone(keyboard)),
+    keyboardSave: async (config) => {
+      await wait(900);
+      if (demoKeyboard === 'error') { keyboard.backup = true; throw 'El teclado no guardó todos los cambios. Usa «Restaurar copia» para volver a tu configuración original.'; }
+      Object.assign(keyboard, { config: structuredClone(config), backup: true });
+      return structuredClone(keyboard);
+    },
+    keyboardRestore: async () => { await wait(900); keyboard.config = structuredClone(keyboardOriginal); return structuredClone(keyboard); },
     legacyAppSettings: async () => ({ startWithWindows: true, showOnStartup: true, trayMode: true }),
   };
 

@@ -2,6 +2,12 @@
 
 Fly Hub está en pruebas y mejora constante. Aquí se anota lo que cambia en cada versión.
 
+## Próxima versión
+
+- Teclado MADLIONS por USB: cambia el punto de actuación, Rapid Trigger, las zonas muertas y las luces sin abrir su página web. Eliges las teclas en pantalla y nada se escribe hasta que pulsas **Guardar en el teclado**.
+- Antes del primer cambio se guarda una copia de la configuración del teclado, y **Restaurar copia** la recupera. Después de cada cambio se vuelve a leer el teclado para comprobar que quedó bien.
+- En versiones del teclado sin probar, Fly Hub solo muestra la configuración.
+
 ## 4.4.0 · 19 de diciembre de 2026
 
 - Los controladores de ventiladores y tiras que aparecían con 0 LED ya se pueden configurar: indica cuántos hay en cada canal y después haz la prueba de tres colores. El ajuste se recuerda al reiniciar.

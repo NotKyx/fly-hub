@@ -43,6 +43,7 @@ Placa base, tarjeta gráfica y memoria RAM, sin instalar un programa por cada ma
 | **Gigabyte** | Tarjetas gráficas con RGB Fusion | ✅ Compatible |
 | **Corsair** | Memoria RAM Vengeance RGB | ✅ Compatible |
 | **XPG / ADATA** | Memoria RAM RGB | ✅ Compatible |
+| **MADLIONS** | Teclado de 68 teclas con interruptores magnéticos | 🧪 Un modelo probado: actuación, Rapid Trigger, zonas muertas y luces. Los demás no aparecen |
 | **ASUS, Cooler Master, Corsair y otras** | Lo que OpenRGB detecte por USB con modo directo | 🧪 Se puede probar: color fijo |
 | Otras marcas | Memorias y gráficas sin validar, y todo lo de MSI | 👁️ Solo lectura por ahora |
 

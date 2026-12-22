@@ -3,6 +3,7 @@ pub mod asrock;
 pub mod channels;
 pub mod devices;
 pub mod engine;
+pub mod keyboard;
 pub mod legacy;
 pub mod openrgb;
 pub mod pawnio;
@@ -353,6 +354,35 @@ fn go_idle(app: &AppHandle) {
     }
 }
 
+/// Un solo mensaje a la vez con el teclado: guardar son varios bloques seguidos.
+static KEYBOARD: Mutex<()> = Mutex::new(());
+
+async fn with_keyboard<T: Send + 'static>(f: impl FnOnce(&mut keyboard::Usb) -> Result<T, String> + Send + 'static) -> Result<Option<T>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let _one = KEYBOARD.lock().map_err(|_| "Estado interno no disponible.")?;
+        keyboard::Usb::open()?.map(|mut usb| f(&mut usb)).transpose()
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Configuración del teclado MADLIONS, o nada si no está conectado. No usa OpenRGB.
+#[tauri::command]
+async fn keyboard_read() -> Result<Option<keyboard::State>, String> {
+    with_keyboard(|usb| keyboard::read(usb, &settings::dir())).await
+}
+
+#[tauri::command]
+async fn keyboard_save(config: keyboard::Config) -> Result<keyboard::State, String> {
+    with_keyboard(move |usb| keyboard::save(usb, &settings::dir(), &config)).await?.ok_or_else(|| "El teclado ya no está conectado.".into())
+}
+
+/// Vuelve a la configuración que tenía antes del primer cambio hecho con Fly Hub.
+#[tauri::command]
+async fn keyboard_restore() -> Result<keyboard::State, String> {
+    with_keyboard(|usb| keyboard::restore(usb, &settings::dir())).await?.ok_or_else(|| "El teclado ya no está conectado.".into())
+}
+
 #[tauri::command]
 fn load_settings() -> Option<Value> {
     settings::load_from(&settings::dir())
@@ -662,7 +692,8 @@ pub fn run() {
             check_update, install_update, install_pawnio, legacy_import, environment_info,
             boot_mode, boot_finish, window_minimize, window_hide, window_show, window_visible,
             set_tray_mode, start_with_windows, set_start_with_windows, legacy_app_settings,
-            set_experimental, test_experimental, set_channel_leds, compat_report, open_report_page
+            set_experimental, test_experimental, set_channel_leds, compat_report, open_report_page,
+            keyboard_read, keyboard_save, keyboard_restore
         ])
         .on_window_event(|window, event| match event {
             // Con la bandeja activada, cerrar oculta la ventana (los efectos siguen); si no, sale.
@@ -729,6 +760,8 @@ pub fn run() {
         .run(|app, event| {
             // Pase lo que pase al salir, no se deja OpenRGB abierto.
             if let tauri::RunEvent::Exit = event {
+                // Si se está guardando en el teclado, termina antes: cortarlo dejaría una tabla a medias.
+                let _keyboard = KEYBOARD.lock();
                 if let Ok(mut core) = app.state::<AppState>().0.lock() {
                     core.animator = None;
                     core.engine = None;

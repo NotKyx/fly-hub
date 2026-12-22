@@ -104,6 +104,11 @@
         <span class="count" id="dev-count"></span>
       </div>
       <ul class="device-list" id="device-list"></ul>
+      <button class="dev-row kbd-row" id="kbd-open" hidden>
+        <span class="dev-icon"><svg aria-hidden="true"><use href="#i-device"/></svg></span>
+        <span class="kbd-row-text"><span class="dev-name">Teclado MADLIONS</span><span class="dev-meta">Actuación, Rapid Trigger y luces</span></span>
+        <span class="dev-mode">Configurar</span>
+      </button>
       <p class="foot-note" id="foot-note"></p>
     </section>
   </main>
@@ -207,6 +212,21 @@
     <div class="trial-body" id="trial-body"></div>
     <p class="trial-error" id="trial-error" role="alert" hidden></p>
     <div class="upd-actions trial-actions" id="trial-actions"></div>
+  </section>
+
+  <div class="update-scrim" id="kbd-scrim" hidden></div>
+  <section class="update-card panel" id="keyboard-card" role="dialog" aria-modal="true" aria-labelledby="kbd-title" hidden>
+    <button class="win-btn upd-close" id="kbd-close" aria-label="Cerrar"><svg><use href="#i-close"/></svg></button>
+    <header class="kbd-head">
+      <h2 id="kbd-title" tabindex="-1">Teclado MADLIONS</h2>
+      <p class="upd-versions" id="kbd-sub"></p>
+    </header>
+    <div class="kbd-body" id="kbd-body"></div>
+    <footer class="kbd-foot">
+      <p class="kbd-status" id="kbd-status" role="status"></p>
+      <button class="ghost" id="kbd-restore" hidden>Restaurar copia</button>
+      <button class="primary" id="kbd-save">Guardar en el teclado</button>
+    </footer>
   </section>
 
   <div class="drawer-scrim" id="drawer-scrim" hidden></div>

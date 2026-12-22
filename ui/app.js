@@ -894,6 +894,7 @@ function wireSettings() {
   $('#rescan').addEventListener('click', async (e) => {
     const btn = e.currentTarget;
     btn.disabled = true;
+    findKeyboard();
     // Si la búsqueda falla se conserva la lista que ya había.
     try { devices = await scanAll(() => {}); renderAll(); toast(`${devices.length} componentes encontrados.`); }
     catch (err) { toast(errText(err)); }
@@ -1069,6 +1070,7 @@ function showMain({ intro = false } = {}) {
     setTimeout(() => app.classList.remove('intro'), 2500);
   }
   showEnvironment();
+  findKeyboard();
   offerZoneImport();
 }
 async function showEnvironment() {
@@ -1333,6 +1335,200 @@ function wirePawnio() {
     }
   });
 }
+// ---------- Teclado MADLIONS ----------
+// Va aparte de las luces del PC: no sigue estilos ni escenas. Los cambios se preparan en `draft`
+// y solo llegan al teclado con «Guardar», porque cada escritura gasta su memoria.
+// Cada tecla: [columna de la matriz, nombre, ancho]. La posición en el teclado es fila × 15 + columna.
+const KBD_ROWS = [
+  [[0, 'Esc'], ...[...'1234567890-='].map((k, i) => [i + 1, k]), [13, 'Borrar', 2], [14, 'Ins']],
+  [[0, 'Tab', 1.5], ...[...'QWERTYUIOP[]'].map((k, i) => [i + 1, k]), [13, '\\', 1.5], [14, 'Supr']],
+  [[0, 'Bloq', 1.75], ...[..."ASDFGHJKL;'"].map((k, i) => [i + 1, k]), [13, 'Enter', 2.25], [14, 'RePág']],
+  [[0, 'Shift', 2.25], ...[...'ZXCVBNM,./'].map((k, i) => [i + 2, k]), [12, 'Shift', 1.75], [13, '↑'], [14, 'AvPág']],
+  [[0, 'Ctrl', 1.25], [1, 'Win', 1.25], [2, 'Alt', 1.25], [6, 'Espacio', 6.25], [9, 'Alt'], [10, 'Fn'], [11, 'Ctrl'], [12, '←'], [13, '↓'], [14, '→']],
+];
+const KBD_ALL = KBD_ROWS.flatMap((row, r) => row.map(([c]) => r * 15 + c));
+const KBD_WASD = [17, 31, 32, 33];
+// [número del teclado, nombre, usa color, usa velocidad]
+const KBD_FX = [
+  [0, 'Apagado'], [1, 'Colores por tecla (los que guardaste en su página)', true], [2, 'Color fijo', true], [3, 'Foco', true],
+  [4, 'Degradado vertical', true], [5, 'Degradado horizontal', true], [6, 'Respiración', true, true],
+  [7, 'Cinta 1', true, true], [8, 'Cinta 2', true, true], [9, 'Giro 1', true, true], [11, 'Giro 2', true, true],
+  [13, 'Ciclo de colores', false, true], [19, 'Remolino 1', false, true], [23, 'Remolino 2', false, true], [25, 'Navidad'],
+  [26, 'Respiración multicolor', true, true], [28, 'Flotación multicolor', true, true], [30, 'Lluvia digital'],
+  [31, 'Enciende la tecla pulsada', true, true], [36, 'Cruz desde la tecla pulsada', true, true], [39, 'Arcoíris desde la tecla pulsada', false, true],
+];
+const KBD_BRIGHT = 210;
+const mm = (v) => (v / 100).toLocaleString('es-CL', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' mm';
+let kbd = null; // { state, draft, sel, busy, asked }
+const kbdDirty = () => !!kbd && JSON.stringify(kbd.draft) !== JSON.stringify(kbd.state.config);
+
+async function findKeyboard() {
+  const found = await api.keyboardRead().catch(() => null);
+  // Si se quitó mientras su ventana está abierta, el aviso llega al guardar.
+  if ($('#keyboard-card').hidden) $('#kbd-open').hidden = !found;
+}
+async function openKeyboard() {
+  const btn = $('#kbd-open');
+  btn.disabled = true;
+  try {
+    const state = await api.keyboardRead();
+    if (!state) { btn.hidden = true; toast('El teclado ya no está conectado.'); return; }
+    kbd = { state, draft: clone(state.config), sel: new Set(), busy: false, asked: null };
+  } catch (e) { toast(errText(e)); return; } finally { btn.disabled = false; }
+  ['#keyboard-card', '#kbd-scrim'].forEach((q) => { $(q).classList.remove('closing'); $(q).hidden = false; });
+  renderKeyboard();
+  kbdStatus(kbd.state.writable ? '' : 'Esta versión del teclado todavía no está probada: aquí solo puedes ver su configuración.', 'warn');
+  requestAnimationFrame(() => $('#kbd-title').focus());
+}
+function closeKeyboard() {
+  if (!kbd || kbd.busy) return;
+  if (kbdDirty() && kbd.state.writable && kbd.asked !== 'close') {
+    kbd.asked = 'close';
+    kbdStatus('Tienes cambios sin guardar. Guárdalos, o cierra otra vez para descartarlos.', 'warn');
+    return;
+  }
+  kbd = null;
+  closeAnimated($('#keyboard-card'), $('#kbd-scrim'));
+  $('#kbd-open').focus();
+}
+function kbdStatus(text, tone = '') {
+  const s = $('#kbd-status');
+  s.textContent = text; s.dataset.tone = tone;
+}
+function kbdFoot() {
+  $('#kbd-save').disabled = kbd.busy || !kbd.state.writable || !kbdDirty();
+  $('#kbd-restore').hidden = !kbd.state.backup || !kbd.state.writable;
+  $('#kbd-restore').disabled = kbd.busy;
+  $('#kbd-restore').textContent = kbd.asked === 'restore' ? 'Sí, restaurar' : 'Restaurar copia';
+}
+function kbdEdit(fn) {
+  fn(kbd.draft);
+  kbd.asked = null;
+  kbdStatus('');
+  paintKeys();
+  kbdFoot();
+}
+async function kbdRun(text, done, action) {
+  kbd.busy = true; kbd.asked = null;
+  $('#kbd-body').inert = true;
+  kbdFoot(); kbdStatus(text);
+  let result = [done, 'ok'];
+  try {
+    kbd.state = await action();
+    kbd.draft = clone(kbd.state.config);
+  } catch (e) {
+    result = [errText(e), 'error'];
+    // Pudo quedar a medias, y ya con copia: se lee lo que hay de verdad sin perder lo elegido.
+    kbd.state = (await api.keyboardRead().catch(() => null)) || kbd.state;
+  }
+  kbd.busy = false;
+  $('#kbd-body').inert = false;
+  renderKeyboard();
+  kbdStatus(...result);
+}
+// Mueve un control de distancia. Con teclas distintas entre sí muestra «varios» hasta que lo mueves.
+function mmSlider(name, values, min, max, onInput) {
+  const mixed = new Set(values).size > 1, value = values[0] ?? min;
+  const fill = (v) => `${Math.max(0, Math.min(100, (v - min) / (max - min) * 100))}%`;
+  const out = el('output', {}, mixed ? 'varios' : mm(value));
+  const r = el('input', { type: 'range', min, max, step: 2, value, 'aria-label': name, 'aria-valuetext': mixed ? 'varios' : mm(value), style: `--p:${fill(value)}` });
+  r.addEventListener('input', () => {
+    const v = +r.value;
+    r.style.setProperty('--p', fill(v)); out.textContent = mm(v); r.setAttribute('aria-valuetext', mm(v));
+    onInput(v);
+  });
+  return el('label', { class: 'slider' }, el('span', { class: 'label' }, name, out), r);
+}
+function kbdSelect(list) { kbd.sel = new Set(list); renderKeyPanel(); paintKeys(); }
+function paintKeys() {
+  for (const b of document.querySelectorAll('.kbd-key')) {
+    const at = +b.dataset.at, k = kbd.draft.keys[at], old = kbd.state.config.keys[at];
+    b.setAttribute('aria-pressed', String(kbd.sel.has(at)));
+    b.classList.toggle('changed', JSON.stringify(k) !== JSON.stringify(old));
+    b.classList.toggle('rapid', !!k.rapid);
+    b.querySelector('small').textContent = (k.actuation / 100).toLocaleString('es-CL', { minimumFractionDigits: 1 });
+  }
+}
+function renderKeyPanel() {
+  const at = [...kbd.sel], keys = at.map((i) => kbd.draft.keys[i]);
+  const set = (field) => (v) => kbdEdit((d) => at.forEach((i) => { d.keys[i][field] = v; }));
+  const box = el('section', { class: 'kbd-panel', id: 'kbd-keys' },
+    el('h3', {}, at.length ? `Teclas elegidas: ${at.length}` : 'Teclas'));
+  if (!at.length) box.append(el('p', { class: 'ro-note' }, 'Elige una o varias teclas para cambiar su actuación y su Rapid Trigger.'));
+  else {
+    const on = keys.every((k) => k.rapid);
+    box.append(mmSlider('Punto de actuación', keys.map((k) => k.actuation), 10, 350, set('actuation')),
+      el('div', { class: 'set-row' }, el('div', {}, el('strong', {}, 'Rapid Trigger'), el('span', {}, 'La tecla se suelta y se repite según el movimiento, sin volver arriba.')),
+        el('button', { class: 'switch', role: 'switch', 'aria-checked': String(on), 'aria-label': 'Rapid Trigger', onclick: () => {
+          set('rapid')(on ? 0 : 1); renderKeyPanel(); $('#kbd-keys .switch').focus();
+        } })));
+    if (on) box.append(el('div', { class: 'field two' }, mmSlider('Al pulsar', keys.map((k) => k.press), 2, 350, set('press')), mmSlider('Al soltar', keys.map((k) => k.release), 2, 350, set('release'))));
+  }
+  box.inert = !kbd.state.writable;
+  $('#kbd-keys').replaceWith(box);
+}
+function renderLightPanel() {
+  const l = kbd.draft.light, [, , color, speed] = KBD_FX.find(([id]) => id === l.effect) || [];
+  const set = (patch) => kbdEdit((d) => Object.assign(d.light, patch));
+  const known = KBD_FX.some(([id]) => id === l.effect);
+  const pick = el('select', { 'aria-label': 'Efecto', onchange: (e) => { set({ effect: +e.target.value }); renderLightPanel(); $('#kbd-light select').focus(); } },
+    known ? null : el('option', { value: l.effect, selected: true }, `Efecto ${l.effect}`),
+    KBD_FX.map(([id, name]) => el('option', { value: id, selected: id === l.effect }, name)));
+  const box = el('section', { class: 'kbd-panel', id: 'kbd-light' }, el('h3', {}, 'Luces del teclado'), pick);
+  if (color) box.append(colorField(rgbToHex(l.color), (hex, moving) => { set({ color: hexToRgb(hex) }); if (!moving) renderLightPanel(); }, { favorite: false }));
+  if (l.effect !== 0) {
+    const pct = (v, max) => Math.round(v / max * 100);
+    const row = el('div', { class: 'field two' }, slider('Brillo', pct(l.brightness, KBD_BRIGHT), (v) => set({ brightness: Math.round(v * KBD_BRIGHT / 100) })));
+    if (speed) row.append(slider('Velocidad', pct(l.speed, 255), (v) => set({ speed: Math.max(1, Math.round(v * 255 / 100)) })));
+    box.append(row);
+  }
+  box.inert = !kbd.state.writable;
+  $('#kbd-light').replaceWith(box);
+}
+function renderKeyboard() {
+  const { state, draft } = kbd;
+  $('#kbd-sub').textContent = `Versión ${state.version}${state.writable ? ' · los cambios se guardan en el propio teclado' : ''}`;
+  // Al pulsar y arrastrar, todas las teclas quedan como la primera: elegidas o sin elegir.
+  let paint = null;
+  const mark = (at, on) => { if (kbd.sel.has(at) === on) return; if (on) kbd.sel.add(at); else kbd.sel.delete(at); paintKeys(); renderKeyPanel(); };
+  const grid = el('div', { class: 'kbd-grid', role: 'group', 'aria-label': 'Teclas' }, KBD_ROWS.map((row, r) => el('div', { class: 'kbd-line' }, row.map(([c, name, w = 1]) => {
+    const at = r * 15 + c;
+    return el('button', { class: 'kbd-key', 'data-at': at, style: `--w:${w}`,
+      onpointerdown: (e) => { if (e.button) return; e.currentTarget.releasePointerCapture?.(e.pointerId); paint = !kbd.sel.has(at); mark(at, paint); },
+      onpointerenter: (e) => { if (paint !== null && e.buttons & 1) mark(at, paint); else paint = null; },
+      // El ratón ya se atendió arriba; `detail` es 0 cuando se pulsa con el teclado.
+      onclick: (e) => { if (e.detail === 0) mark(at, !kbd.sel.has(at)); },
+    }, el('span', {}, name), el('small', {}));
+  }))));
+  const quick = el('div', { class: 'segmented dense' }, [['Todas', KBD_ALL], ['WASD', KBD_WASD], ['Ninguna', []]].map(([name, list]) => el('button', { class: 'seg', onclick: () => kbdSelect(list) }, name)));
+  const dead = (field) => (v) => kbdEdit((d) => { d[field] = v; });
+  $('#kbd-body').replaceChildren(
+    el('div', { class: 'kbd-tools' }, quick, el('p', { class: 'kbd-legend' }, 'Cada tecla muestra su actuación en mm. La línea inferior indica Rapid Trigger.')),
+    grid,
+    el('div', { class: 'kbd-cols' },
+      el('div', {}, el('section', { class: 'kbd-panel', id: 'kbd-keys' }),
+        el('section', { class: 'kbd-panel', inert: !state.writable }, el('h3', {}, 'Zonas muertas de todo el teclado'),
+          el('div', { class: 'field two' }, mmSlider('Al pulsar', [draft.deadPress], 0, 100, dead('deadPress')), mmSlider('Al soltar', [draft.deadRelease], 0, 100, dead('deadRelease'))),
+          el('p', { class: 'ro-note' }, 'Con 0 mm, un temblor del dedo puede contar como pulsación.'))),
+      el('section', { class: 'kbd-panel', id: 'kbd-light' })));
+  renderKeyPanel(); renderLightPanel(); paintKeys(); kbdFoot();
+}
+function wireKeyboard() {
+  $('#kbd-open').addEventListener('click', openKeyboard);
+  $('#kbd-close').addEventListener('click', closeKeyboard);
+  $('#kbd-scrim').addEventListener('click', closeKeyboard);
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#keyboard-card').hidden) closeKeyboard(); });
+  $('#kbd-save').addEventListener('click', () => kbdRun('Guardando en el teclado… no lo desconectes.', 'Guardado y comprobado en el teclado.', () => api.keyboardSave(kbd.draft)));
+  $('#kbd-restore').addEventListener('click', () => {
+    if (kbd.asked !== 'restore') {
+      kbd.asked = 'restore'; kbdFoot();
+      kbdStatus('Vuelve a la configuración que tenía antes de tu primer cambio con Fly Hub.', 'warn');
+      return;
+    }
+    kbdRun('Restaurando la copia… no desconectes el teclado.', 'El teclado volvió a su configuración original.', api.keyboardRestore);
+  });
+}
+
 // ---------- Actualizaciones ----------
 // El botón de la barra abre una ventana con la versión nueva y sus notas. Al actualizar se ve
 // la descarga real, luego la instalación (Fly Hub se cierra y vuelve a abrirse solo).
@@ -1340,7 +1536,7 @@ let pendingUpdate = null;
 let lastCheck = 0;
 const CHECK_EVERY = 15 * 60e3;
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
-const updating = () => !$('#update-card').hidden || !$('#pawnio-card').hidden || !!trial;
+const updating = () => !$('#update-card').hidden || !$('#keyboard-card').hidden || !$('#pawnio-card').hidden || !!trial;
 // Busca una versión nueva y muestra el botón. Devuelve false si no se pudo revisar (sin conexión).
 async function checkUpdates({ hidden = false } = {}) {
   if (updating()) return true;
@@ -1426,7 +1622,7 @@ async function runUpdate() {
 // Con una ventana abierta (Ajustes o Actualización), Tab recorre solo sus controles.
 function trapFocus(e) {
   if (e.key !== 'Tab') return;
-  const box = ['#trial-card', '#pawnio-card', '#update-card', '#settings'].map((q) => $(q)).find((n) => !n.hidden && !n.classList.contains('closing'));
+  const box = ['#keyboard-card', '#trial-card', '#pawnio-card', '#update-card', '#settings'].map((q) => $(q)).find((n) => !n.hidden && !n.classList.contains('closing'));
   if (!box) return;
   const items = [...box.querySelectorAll('button,[href],input,select,textarea,[tabindex]:not([tabindex="-1"])')]
     .filter((n) => !n.disabled && n.offsetParent !== null);
@@ -1462,7 +1658,7 @@ function wire() {
   $('#win-min').addEventListener('click', () => { setShown(false); api.minimize(); });
   $('#win-close').addEventListener('click', () => { setShown(false); api.hide(); });
   document.addEventListener('keydown', (e) => {
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !(e.target instanceof HTMLInputElement && e.target.type === 'text')) { e.preventDefault(); undo(); }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && $('#keyboard-card').hidden && !(e.target instanceof HTMLInputElement && e.target.type === 'text')) { e.preventDefault(); undo(); }
   });
   api.onEngine(({ state, text }) => {
     $('#engine-status').textContent = text;
@@ -1471,6 +1667,7 @@ function wire() {
   });
   wireTrial();
   wirePawnio();
+  wireKeyboard();
   wireSettings();
   wireUpdates();
   api.onVisible(setShown);

@@ -23,6 +23,7 @@ Archivos principales del núcleo:
 - `devices.rs`: lista de componentes y decisión de cuáles aceptan cambios.
 - `channels.rs`: cuántos LED hay en cada canal de un controlador ARGB.
 - `apply.rs`, `zones.rs`, `asrock.rs`: efectos, animaciones, zonas y particularidades de cada marca.
+- `keyboard.rs`: configuración del teclado MADLIONS por USB, sin pasar por OpenRGB.
 - `report.rs`: informe de compatibilidad, sin número de serie ni ruta del dispositivo.
 - `settings.rs`: configuración en `%APPDATA%\FlyHub`, con escritura atómica y copia de respaldo.
 - `legacy.rs`: importa los colores de Fly Hub 3.
@@ -92,6 +93,23 @@ Comprobado en el código de OpenRGB 1.1:
 - La mayoría de los controladores usa el número solo en OpenRGB. Otros también lo reciben por USB (varios Cooler Master, Corsair Commander Core XT, Razer, JGINYUE, Nollie 1 y GaiZhongGai) y alguno puede guardarlo en su memoria.
 
 La interfaz guarda una copia en `settings.channels`. Solo se usa si un canal vuelve a aparecer en 0.
+
+## Teclado
+
+`keyboard.rs` habla con el teclado por su interfaz de configuración (página FF60, uso 61) con mensajes de 32 bytes. El protocolo se dedujo de lo que hace la página del fabricante y no es público:
+
+- Solo se escribe en las versiones de `TESTED`. Para agregar una, ejecuta antes la prueba de abajo en ese teclado.
+- Las tablas de actuación (`0D`) y Rapid Trigger (`0E`) se escriben enteras: el primer bloque borra y el último guarda. Por eso se compara, se escribe solo lo que cambia y se vuelve a leer.
+- El teclado guarda tono y saturación: al leerlo, el color vuelve oscurecido por el brillo y algo redondeado (`full_color` y `matches`).
+- La copia queda en `%APPDATA%\FlyHub\keyboard-backup.json` y nunca se reemplaza.
+
+Las compilaciones de desarrollo no lo tocan, salvo con `FLYHUB_REAL_KEYBOARD=1`. Esta prueba cambia un poco cada ajuste y deja todo como estaba:
+
+```powershell
+$env:FLYHUB_REAL_KEYBOARD="1"; $env:RGBHUB_OPENRGB_PATH="<carpeta_de_OpenRGB>"; cargo run --manifest-path src-tauri/Cargo.toml --example keyboard_probe -- key <carpeta_para_la_copia> 59
+```
+
+En la vista de la interfaz, `?teclado=no`, `?teclado=version` y `?teclado=error` muestran cada caso.
 
 ## App completa con motor simulado
 
