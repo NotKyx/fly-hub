@@ -120,6 +120,7 @@ Function FlyGuiInit
   !insertmacro FLY_HIDE 1037
   !insertmacro FLY_HIDE 1038
   !insertmacro FLY_HIDE 1039
+  !insertmacro FLY_HIDE 1046 ; imagen de cabecera: sin esto asoma el logo de NSIS
   !insertmacro FLY_HIDE_NAV
 
   ; Escala de la pantalla: se usa la más cercana de las que hay dibujadas, sin pasarse.
