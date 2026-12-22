@@ -2,6 +2,10 @@
 
 Fly Hub está en pruebas y mejora constante. Aquí se anota lo que cambia en cada versión.
 
+## 4.5.1 · 22 de diciembre de 2026
+
+- Teclado: las luces en reposo del **Efecto doble** se pueden guardar en la memoria del teclado. Así salen al encender el PC, antes de que abra Fly Hub, y también en otros PC. El efecto al pulsar sigue necesitando Fly Hub abierto.
+
 ## 4.5.0 · 22 de diciembre de 2026
 
 - Teclado MADLIONS por USB: cambia el punto de actuación, Rapid Trigger, las zonas muertas y las luces sin abrir su página web. Eliges las teclas en pantalla y nada se escribe hasta que pulsas **Guardar en el teclado**.

@@ -497,6 +497,8 @@ details.advanced[open] summary svg{transform:rotate(180deg)}
 .kbd-key[aria-pressed=true] [data-v=rapid]{background:#fff}
 .kbd-key[aria-pressed=true].own::before{box-shadow:0 0 0 1.5px #fff}
 .kbd-wide{grid-column:1/-1}
+#kbd-alone{justify-items:start}
+#kbd-alone button{margin-top:10px}
 .kbd-part{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:30px}
 .kbd-part .ghost{height:30px;padding-inline:10px;font-size:12px}
 .kbd-combos{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:6px}

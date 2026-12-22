@@ -104,6 +104,7 @@ La interfaz guarda una copia en `settings.channels`. Solo se usa si un canal vue
 - Color por tecla: `08 45 fila columna cantidad` lee, `07 42 fila columna cantidad r g b…` escribe y `03 96 12` guarda. Vuelve pasado por tono y saturación de 8 bits y por la curva CIE 1931 (`shown` lo reproduce y `sent_color` lo deshace).
 - Solo admite los efectos de `EFFECTS`: con otro número (se probaron 29, 32 y 37) pasa a color fijo. No combina dos efectos.
 - Color de los LED (`ledRgb` en `ui/app.js`): se corrige solo al enviarlo (`buildPlan` y `kbdFxSpec`), nunca en los ajustes guardados. En los colores por tecla del teclado solo se corrige el blanco (`whiteLed`, `isLedWhite` y `is_white` en `keyfx.rs`: la fórmula tiene que ser la misma).
+- El teclado solo guarda un efecto suyo o un color por tecla. `kbdAlone` en `ui/app.js` busca lo más parecido a «En reposo» para guardarlo.
 - Efecto doble (`keyfx.rs`): 30 cuadros por segundo con el color por tecla, sin guardarlo. `02 96 17` cuenta cuánto baja cada tecla. Los colores de antes quedan en `keyboard-fx.json` hasta devolverlos, y antes de guardar algo en el teclado el efecto se detiene.
 - La copia queda en `%APPDATA%\FlyHub\keyboard-backup.json` y nunca se reemplaza.
 

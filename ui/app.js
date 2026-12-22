@@ -1442,6 +1442,47 @@ const kbdFxSpec = () => {
     idleLevel: Math.round(idleBright / top * 100), pressLevel: Math.round(pressBright / top * 100) }));
   return { looks, white: whiteLed(kbdWarm()), brightness: Math.round(top * KBD_BRIGHT / 100) };
 };
+// Lo más parecido a «En reposo» que el teclado puede mostrar solo: guarda un único efecto suyo o un color por tecla.
+// [efecto del teclado, usa color]. Los demás no los tiene y quedan con su color fijo.
+const KBD_ALONE = { breathing: [6, true], rainbow: [13], vortex: [19] };
+function kbdAlone() {
+  const now = kbd.state.config, looks = KBD_ALL.map(kbdLook), l = looks[0];
+  const own = KBD_ALONE[l.idle], same = looks.every((x) => KBD_PART.idle.every((k) => x[k] === l[k]));
+  const top = Math.max(...looks.map((x) => (x.idle === 'off' ? 0 : x.idleBright)));
+  const light = { ...now.light, effect: top ? KBD_PAINT : 0, brightness: top ? Math.round(top * KBD_BRIGHT / 100) : now.light.brightness };
+  if (top && own && same) {
+    Object.assign(light, { effect: own[0], speed: Math.max(1, Math.round(l.idleSpeed * 2.55)) });
+    if (own[1]) light.color = ledRgb(l.idleColor, kbdWarm());
+    return { light, colors: now.colors, exact: true };
+  }
+  const colors = now.colors.map((old, at) => {
+    if (!top || !KBD_ALL.includes(at)) return old;
+    const x = kbdLook(at);
+    // Los colores ya guardados se dejan igual: si no, bajarían un poco cada vez que se guarda.
+    if (x.idle === 'keys') return old;
+    return x.idle === 'off' ? [0, 0, 0] : ledRgb(/^#/.test(kbdLed(at)) ? kbdLed(at) : l.idleColor, kbdWarm()).map((v) => Math.round(v * x.idleBright / top));
+  });
+  return { light, colors, exact: looks.every((x) => ['solid', 'keys', 'off'].includes(x.idle)) };
+}
+// El teclado devuelve los colores un poco redondeados.
+function kbdAloneSaved({ light, colors }) {
+  const now = kbd.state.config, near = (a, b) => a.every((v, i) => Math.abs(v - b[i]) <= 14);
+  if (light.effect !== now.light.effect) return false;
+  if (!light.effect) return true;
+  return light.brightness === now.light.brightness && (light.effect === KBD_PAINT ? KBD_ALL.every((at) => near(colors[at], now.colors[at]))
+    : light.speed === now.light.speed && near(light.color, now.light.color));
+}
+// Se rehace al soltar cualquier control: compara lo elegido con lo que ya tiene el teclado.
+function kbdAloneCard() {
+  const plan = kbdAlone(), saved = kbdAloneSaved(plan), dirty = kbdDirty();
+  return el('section', { class: 'kbd-card kbd-wide', id: 'kbd-alone' }, el('h3', {}, 'Sin Fly Hub'),
+    el('p', { class: 'ro-note' }, `Guarda las luces de «En reposo» en la memoria del teclado: saldrán al encender el PC, antes de que abra Fly Hub, y en otros PC. El efecto al pulsar necesita Fly Hub abierto.${plan.exact ? '' : ' Este efecto en reposo no cabe en el teclado: se guardan sus colores, sin movimiento.'}`),
+    el('button', { class: 'ghost', disabled: saved || dirty || kbd.busy, onclick: () => {
+      const { light, colors } = kbdAlone();
+      kbdRun('Guardando las luces en el teclado…', 'Listo: el teclado mostrará estas luces aunque Fly Hub esté cerrado.', () => api.keyboardSave({ ...kbd.state.config, light, colors }));
+    } }, saved ? 'Ya están en el teclado' : 'Guardar en la memoria del teclado'),
+    dirty ? el('p', { class: 'kbd-warn' }, 'Antes guarda o descarta los otros cambios.') : null);
+}
 // Cambia los efectos de las teclas elegidas o, sin elegir, los generales.
 function setKbdLook(patch, wait = 0) {
   const f = kbdFx();
@@ -1455,7 +1496,8 @@ function setKbdFx(patch, wait = 0) {
   clearTimeout(kbdFxTimer);
   kbdFxTimer = setTimeout(async () => {
     saveSettings();
-    try { await api.keyboardFx(kbdFxSpec()); if (kbd) kbdStatus(''); } catch (e) { if (kbd) kbdStatus(errText(e), 'error'); else toast(errText(e)); }
+    if (kbd && !kbd.busy) $('#kbd-alone')?.replaceWith(kbdAloneCard());
+    try { await api.keyboardFx(kbdFxSpec()); if (kbd && !kbd.busy) kbdStatus(''); } catch (e) { if (kbd) kbdStatus(errText(e), 'error'); else toast(errText(e)); }
   }, wait);
 }
 const resumeKbdFx = () => (settings.keyboardFx?.on ? api.keyboardFx(kbdFxSpec()).catch(() => {}) : null);
@@ -1722,7 +1764,7 @@ function renderDuoPanel() {
         range('Brillo', 'pressBright', 250),
         look.press === 'depth' ? null : range('Velocidad', 'pressSpeed', 80),
         ['ripple', 'cross', 'prism'].includes(look.press) ? range('Alcance', 'pressReach', 80) : null)),
-    warn, kbdWhite(),
+    warn, kbdAloneCard(), kbdWhite(),
     el('p', { class: 'ro-note' }, 'Los cambios se ven al momento, sin pulsar Guardar. Fly Hub tiene que seguir abierto, aunque sea en la bandeja: al salir, vuelven las luces guardadas en el teclado. Para reaccionar solo mira cuánto baja cada tecla, y no guarda lo que escribes.')));
 }
 // Cada teclado da un blanco algo distinto: se afina a ojo.
