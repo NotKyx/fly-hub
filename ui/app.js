@@ -1367,6 +1367,23 @@ const KBD_PRESETS = [
   ['Jugar', 'Respuesta rápida', { actuation: 80, rapid: 1, press: 20, release: 20 }],
 ];
 const mm = (v) => (v / 100).toLocaleString('es-CL', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' mm';
+// Efecto doble: lo dibuja Fly Hub, porque el teclado solo guarda un efecto. [valor, nombre, usa color]
+const KBD_IDLE = [['keys', 'Tus colores'], ['solid', 'Color fijo', true], ['breathing', 'Respiración', true], ['wave', 'Ola', true], ['rainbow', 'Arcoíris'], ['off', 'Apagado']];
+const KBD_PRESS = [['fade', 'Encender'], ['ripple', 'Onda'], ['depth', 'Según la presión']];
+const KBD_PRESS_HELP = { fade: 'La tecla se enciende y se apaga poco a poco.', ripple: 'Sale una onda desde la tecla.', depth: 'Más color cuanto más bajas la tecla.' };
+const kbdFx = () => (settings.keyboardFx ||= { on: false, idle: 'breathing', idleColor: '#005AFF', press: 'ripple', pressColor: '#FF3C00', speed: 50, brightness: 120 });
+const kbdFxSpec = () => { const { on, ...f } = kbdFx(); return on ? { ...f, idleColor: hexToRgb(f.idleColor), pressColor: hexToRgb(f.pressColor) } : null; };
+let kbdFxTimer = 0;
+// El brillo sí se escribe en el teclado: se espera a que sueltes el control.
+function setKbdFx(patch, wait = 0) {
+  Object.assign(kbdFx(), patch);
+  clearTimeout(kbdFxTimer);
+  kbdFxTimer = setTimeout(async () => {
+    saveSettings();
+    try { await api.keyboardFx(kbdFxSpec()); if (kbd) kbdStatus(''); } catch (e) { if (kbd) kbdStatus(errText(e), 'error'); else toast(errText(e)); }
+  }, wait);
+}
+const resumeKbdFx = () => (settings.keyboardFx?.on ? api.keyboardFx(kbdFxSpec()).catch(() => {}) : null);
 let kbd = null; // { state, draft, sel, tab, busy, asked }
 const kbdDirty = () => !!kbd && JSON.stringify(kbd.draft) !== JSON.stringify(kbd.state.config);
 
@@ -1471,7 +1488,12 @@ function paintKeys() {
   const short = (v) => (v / 100).toLocaleString('es-CL', { minimumFractionDigits: 2 });
   const grid = $('#kbd-body .kbd-grid'), l = kbd.draft.light, fx = KBD_FX.find(([id]) => id === l.effect);
   if (!grid) return;
-  if (kbd.tab === 'light') {
+  const duo = kbd.tab === 'light' && kbdFx().on ? kbdFx() : null;
+  if (duo) {
+    grid.style.setProperty('--glow', duo.idleColor);
+    grid.style.setProperty('--power', `${Math.round(18 + duo.brightness / KBD_BRIGHT * 62)}%`);
+    grid.dataset.light = { off: 'off', keys: 'keys', rainbow: 'rainbow' }[duo.idle] || 'color';
+  } else if (kbd.tab === 'light') {
     grid.style.setProperty('--glow', rgbToHex(l.color));
     grid.style.setProperty('--power', `${Math.round(18 + l.brightness / KBD_BRIGHT * 62)}%`);
     grid.dataset.light = l.effect === 0 ? 'off' : l.effect === KBD_PAINT ? 'keys' : !fx || fx[2] ? 'color' : 'rainbow';
@@ -1483,7 +1505,7 @@ function paintKeys() {
   for (const b of grid.querySelectorAll('.kbd-key')) {
     const at = +b.dataset.at, k = kbd.draft.keys[at], old = kbd.state.config.keys[at];
     b.setAttribute('aria-pressed', String(kbd.sel.has(at)));
-    if (kbd.tab !== 'keys') { b.style.setProperty('--k', rgbToHex(kbd.draft.colors[at])); continue; }
+    if (kbd.tab !== 'keys') { b.style.setProperty('--k', rgbToHex((duo ? kbd.state.config : kbd.draft).colors[at])); continue; }
     b.classList.toggle('changed', JSON.stringify(k) !== JSON.stringify(old));
     b.querySelector('.k-act').textContent = short(k.actuation);
     b.querySelector('.k-rt').replaceChildren(...(k.rapid ? [el('i', {}, short(k.press)), el('i', {}, short(k.release))] : []));
@@ -1527,7 +1549,30 @@ function renderKeyPanel() {
   $('#kbd-keys').replaceWith(box);
   paintKeys();
 }
+function renderDuoPanel() {
+  const f = kbdFx();
+  const again = (patch, focus) => { setKbdFx(patch); renderDuoPanel(); paintKeys(); $(focus).focus(); };
+  const choose = (id, label, list, field) => el('div', { class: 'kbd-modes', id, role: 'radiogroup', 'aria-label': label }, list.map(([value, name]) =>
+    el('button', { class: 'seg', role: 'radio', 'aria-checked': String(f[field] === value), onclick: () => again({ [field]: value }, `#${id} [aria-checked=true]`) }, name)));
+  const color = (field) => colorField(f[field], (hex, moving) => { setKbdFx({ [field]: hex }, moving ? 80 : 0); paintKeys(); if (!moving) renderDuoPanel(); }, { favorite: false });
+  const warn = el('p', { class: 'kbd-warn' }, 'El fabricante avisa que con más de 60 % de brillo el teclado puede desconectarse.');
+  const pct = Math.round(f.brightness / KBD_BRIGHT * 100);
+  warn.hidden = pct <= 60;
+  $('#kbd-light').replaceWith(el('div', { id: 'kbd-light', class: 'kbd-stack' },
+    el('div', { class: 'kbd-cols' },
+      el('section', { class: 'kbd-card' }, el('h3', {}, 'En reposo'), choose('kbd-idle', 'Efecto en reposo', KBD_IDLE, 'idle'),
+        KBD_IDLE.find(([v]) => v === f.idle)[2] ? color('idleColor')
+          : f.idle === 'keys' ? el('p', { class: 'ro-note' }, 'Usa los colores guardados en el teclado. Para cambiarlos, vuelve a «Un efecto», pinta las teclas y guarda.') : null),
+      el('section', { class: 'kbd-card' }, el('h3', {}, 'Al pulsar'), choose('kbd-press', 'Efecto al pulsar', KBD_PRESS, 'press'),
+        el('p', { class: 'ro-note' }, KBD_PRESS_HELP[f.press]), color('pressColor'))),
+    el('section', { class: 'kbd-card' },
+      el('div', { class: 'field two' },
+        slider('Brillo', pct, (v) => { warn.hidden = v <= 60; setKbdFx({ brightness: Math.round(v * KBD_BRIGHT / 100) }, 250); paintKeys(); }),
+        slider('Velocidad', f.speed, (v) => setKbdFx({ speed: Math.round(v) }, 80))), warn,
+      el('p', { class: 'ro-note' }, 'Los cambios se ven al momento, sin pulsar Guardar. Fly Hub tiene que seguir abierto, aunque sea en la bandeja: al salir, vuelven las luces guardadas en el teclado. Para reaccionar solo mira cuánto baja cada tecla, y no guarda lo que escribes.'))));
+}
 function renderLightPanel() {
+  if (kbdFx().on) { renderDuoPanel(); return; }
   const l = kbd.draft.light, [, , color, speed] = KBD_FX.find(([id]) => id === l.effect) || [];
   const set = (patch) => kbdEdit((d) => Object.assign(d.light, patch));
   const pct = (v, max) => Math.round(v / max * 100);
@@ -1570,7 +1615,7 @@ function kbdGrid() {
     }
     last = [e.clientX, e.clientY];
   };
-  return el('div', { class: 'kbd-case' }, el('div', { class: 'kbd-grid', role: 'group', 'aria-label': light ? 'Teclas para pintar' : 'Teclas', inert: !kbd.state.writable, onpointerup: () => { paint = null; }, onpointermove: drag }, KBD_ROWS.map((row, r) => el('div', { class: 'kbd-line' }, row.map(([c, name, w = 1]) => {
+  return el('div', { class: 'kbd-case' }, el('div', { class: 'kbd-grid', role: 'group', 'aria-label': light ? 'Teclas para pintar' : 'Teclas', inert: !kbd.state.writable || (light && kbdFx().on), onpointerup: () => { paint = null; }, onpointermove: drag }, KBD_ROWS.map((row, r) => el('div', { class: 'kbd-line' }, row.map(([c, name, w = 1]) => {
     const at = r * 15 + c;
     return el('button', { class: 'kbd-key', 'data-at': at, style: `--w:${w};--h:${c * 24}`,
       onpointerdown: (e) => { if (e.button) return; e.currentTarget.releasePointerCapture?.(e.pointerId); paint = !kbd.sel.has(at); last = [e.clientX, e.clientY]; mark(at, paint); },
@@ -1597,7 +1642,11 @@ function renderKeyboard() {
     renderKeyPanel();
   } else if (kbd.tab === 'light') {
     $('#kbd-body').replaceChildren(
-      el('div', { class: 'kbd-tools' }, tools, el('p', { class: 'kbd-legend' }, 'Pulsa o arrastra sobre las teclas para pintarlas. Vista aproximada.')),
+      el('div', { class: 'kbd-tools' },
+        el('div', { class: 'segmented dense', id: 'kbd-source', role: 'radiogroup', 'aria-label': 'Quién mueve las luces', inert: !state.writable }, [[false, 'Un efecto'], [true, 'Efecto doble']].map(([on, name]) =>
+          el('button', { class: 'seg', role: 'radio', 'aria-checked': String(kbdFx().on === on), onclick: () => { if (kbdFx().on === on) return; kbd.sel.clear(); setKbdFx({ on }); renderKeyboard(); $('#kbd-source [aria-checked=true]').focus(); } }, name))),
+        kbdFx().on ? null : tools,
+        el('p', { class: 'kbd-legend' }, kbdFx().on ? 'Un efecto en reposo y otro al pulsar. Pruébalo en tu teclado.' : 'Pulsa o arrastra sobre las teclas para pintarlas.')),
       kbdGrid(), el('div', { id: 'kbd-light' }));
     renderLightPanel();
   } else {
@@ -1790,6 +1839,7 @@ async function bootApply() {
   if (!settings.firstRunDone) return api.bootFinish(false);
   // Aunque la búsqueda falle se revisa si hay versión nueva: puede ser justo la que lo arregla.
   devices = await scanAll(() => {}).catch(() => []);
+  await resumeKbdFx();
   const plan = buildPlan();
   if (plan.items.length) await api.apply(plan).catch(() => {});
   const show = settings.app.showOnStartup && devices.length > 0;
@@ -1797,7 +1847,7 @@ async function bootApply() {
   if (show) api.show();
   // Primero las luces; después la actualización. La red puede tardar en estar lista.
   await autoUpdate({ hidden: true, tries: 3 });
-  const stay = plan.needsBackground || show || await api.isVisible().catch(() => false);
+  const stay = plan.needsBackground || settings.keyboardFx?.on || show || await api.isVisible().catch(() => false);
   if (stay) watchUpdates();
   return api.bootFinish(stay);
 }
@@ -1823,6 +1873,7 @@ async function bootApply() {
   if (!reduceMotion) { loader.classList.add('leaving'); await new Promise((r) => setTimeout(r, 300)); }
   loader.hidden = true;
   showMain({ intro: true });
+  await resumeKbdFx();
   await resumeAnimations();
   await autoUpdate();
   watchUpdates();

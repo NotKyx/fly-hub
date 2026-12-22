@@ -101,8 +101,9 @@ La interfaz guarda una copia en `settings.channels`. Solo se usa si un canal vue
 - Solo se escribe en las versiones de `TESTED`. Para agregar una, ejecuta antes la prueba de abajo en ese teclado.
 - Las tablas de actuación (`0D`) y Rapid Trigger (`0E`) se escriben enteras: el primer bloque borra y el último guarda. Por eso se compara, se escribe solo lo que cambia y se vuelve a leer.
 - El teclado guarda tono y saturación: al leerlo, el color vuelve oscurecido por el brillo y algo redondeado (`full_color` y `matches`).
-- Color por tecla: `08 45 fila columna cantidad` lee, `07 42 fila columna cantidad r g b…` escribe y `03 96 12` guarda. Vuelve con la curva de luminosidad CIE 1931 aplicada (`sent_color` la deshace).
+- Color por tecla: `08 45 fila columna cantidad` lee, `07 42 fila columna cantidad r g b…` escribe y `03 96 12` guarda. Vuelve pasado por tono y saturación de 8 bits y por la curva CIE 1931 (`shown` lo reproduce y `sent_color` lo deshace).
 - Solo admite los efectos de `EFFECTS`: con otro número (se probaron 29, 32 y 37) pasa a color fijo. No combina dos efectos.
+- Efecto doble (`keyfx.rs`): 30 cuadros por segundo con el color por tecla, sin guardarlo. `02 96 17` cuenta cuánto baja cada tecla. Los colores de antes quedan en `keyboard-fx.json` hasta devolverlos, y antes de guardar algo en el teclado el efecto se detiene.
 - La copia queda en `%APPDATA%\FlyHub\keyboard-backup.json` y nunca se reemplaza.
 
 Las compilaciones de desarrollo no lo tocan, salvo con `FLYHUB_REAL_KEYBOARD=1`. Esta prueba cambia un poco cada ajuste y deja todo como estaba:

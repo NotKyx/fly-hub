@@ -4,6 +4,7 @@ pub mod channels;
 pub mod devices;
 pub mod engine;
 pub mod keyboard;
+pub mod keyfx;
 pub mod legacy;
 pub mod openrgb;
 pub mod pawnio;
@@ -356,6 +357,8 @@ fn go_idle(app: &AppHandle) {
 
 /// Un solo mensaje a la vez con el teclado: guardar son varios bloques seguidos.
 static KEYBOARD: Mutex<()> = Mutex::new(());
+/// Efecto doble en marcha. Se toma siempre después de `KEYBOARD`.
+static KEYBOARD_FX: Mutex<Option<(keyfx::Spec, keyfx::Fx)>> = Mutex::new(None);
 
 async fn with_keyboard<T: Send + 'static>(f: impl FnOnce(&mut keyboard::Usb) -> Result<T, String> + Send + 'static) -> Result<Option<T>, String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -369,18 +372,65 @@ async fn with_keyboard<T: Send + 'static>(f: impl FnOnce(&mut keyboard::Usb) -> 
 /// Configuración del teclado MADLIONS, o nada si no está conectado. No usa OpenRGB.
 #[tauri::command]
 async fn keyboard_read() -> Result<Option<keyboard::State>, String> {
-    with_keyboard(|usb| keyboard::read(usb, &settings::dir())).await
+    with_keyboard(|usb| {
+        let dir = settings::dir();
+        let fx = KEYBOARD_FX.lock().map_err(|_| "Estado interno no disponible.")?;
+        if fx.is_none() {
+            keyfx::recover(usb, &dir)?;
+        }
+        let mut state = keyboard::read(usb, &dir)?;
+        if let Some(base) = fx.as_ref().and_then(|(_, fx)| fx.base()) {
+            keyfx::hide_frames(&mut state.config, &base);
+        }
+        Ok(state)
+    }).await
 }
 
 #[tauri::command]
 async fn keyboard_save(config: keyboard::Config) -> Result<keyboard::State, String> {
-    with_keyboard(move |usb| keyboard::save(usb, &settings::dir(), &config)).await?.ok_or_else(|| "El teclado ya no está conectado.".into())
+    with_keyboard(move |usb| without_fx(usb, |usb| keyboard::save(usb, &settings::dir(), &config))).await?.ok_or_else(|| "El teclado ya no está conectado.".into())
 }
 
 /// Vuelve a la configuración que tenía antes del primer cambio hecho con Fly Hub.
 #[tauri::command]
 async fn keyboard_restore() -> Result<keyboard::State, String> {
-    with_keyboard(|usb| keyboard::restore(usb, &settings::dir())).await?.ok_or_else(|| "El teclado ya no está conectado.".into())
+    with_keyboard(|usb| without_fx(usb, |usb| keyboard::restore(usb, &settings::dir()))).await?.ok_or_else(|| "El teclado ya no está conectado.".into())
+}
+
+/// Detiene el efecto doble mientras se escribe en la memoria del teclado, y después lo retoma.
+fn without_fx<T>(usb: &mut keyboard::Usb, f: impl FnOnce(&mut keyboard::Usb) -> Result<T, String>) -> Result<T, String> {
+    let mut fx = KEYBOARD_FX.lock().map_err(|_| "Estado interno no disponible.")?;
+    let spec = fx.take().map(|(spec, _)| spec);
+    keyfx::recover(usb, &settings::dir())?;
+    let result = f(usb);
+    if let Some(spec) = spec {
+        *fx = Some((spec, keyfx::Fx::start(spec, settings::dir(), keyboard::Usb::open()?)?));
+    }
+    result
+}
+
+/// Pone, cambia o quita (`None`) el efecto doble del teclado. Si no está conectado, empieza al conectarlo.
+#[tauri::command]
+async fn keyboard_fx(spec: Option<keyfx::Spec>) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let _one = KEYBOARD.lock().map_err(|_| "Estado interno no disponible.")?;
+        let mut fx = KEYBOARD_FX.lock().map_err(|_| "Estado interno no disponible.")?;
+        let Some(spec) = spec else {
+            *fx = None;
+            return Ok(());
+        };
+        if let Some((now, running)) = fx.as_mut() {
+            if running.change(spec) {
+                *now = spec;
+                return Ok(());
+            }
+        }
+        *fx = None;
+        *fx = Some((spec, keyfx::Fx::start(spec, settings::dir(), keyboard::Usb::open()?)?));
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -693,7 +743,7 @@ pub fn run() {
             boot_mode, boot_finish, window_minimize, window_hide, window_show, window_visible,
             set_tray_mode, start_with_windows, set_start_with_windows, legacy_app_settings,
             set_experimental, test_experimental, set_channel_leds, compat_report, open_report_page,
-            keyboard_read, keyboard_save, keyboard_restore
+            keyboard_read, keyboard_save, keyboard_restore, keyboard_fx
         ])
         .on_window_event(|window, event| match event {
             // Con la bandeja activada, cerrar oculta la ventana (los efectos siguen); si no, sale.
@@ -762,6 +812,9 @@ pub fn run() {
             if let tauri::RunEvent::Exit = event {
                 // Si se está guardando en el teclado, termina antes: cortarlo dejaría una tabla a medias.
                 let _keyboard = KEYBOARD.lock();
+                if let Ok(mut fx) = KEYBOARD_FX.lock() {
+                    *fx = None; // devuelve al teclado sus colores
+                }
                 if let Ok(mut core) = app.state::<AppState>().0.lock() {
                     core.animator = None;
                     core.engine = None;

@@ -44,6 +44,7 @@
     keyboardRead: () => invoke('keyboard_read'),
     keyboardSave: (config) => invoke('keyboard_save', { config }),
     keyboardRestore: () => invoke('keyboard_restore'),
+    keyboardFx: (spec) => invoke('keyboard_fx', { spec }),
   };
 
   // ---------- Demostración (solo navegador) ----------
@@ -169,6 +170,7 @@
       Object.assign(keyboard, { config: structuredClone(config), backup: true });
       return structuredClone(keyboard);
     },
+    keyboardFx: async (spec) => { window.demoKeyboardFx = spec; if (demoKeyboard === 'error') throw 'El teclado se desconectó.'; },
     keyboardRestore: async () => { await wait(900); keyboard.config = structuredClone(keyboardOriginal); return structuredClone(keyboard); },
     legacyAppSettings: async () => ({ startWithWindows: true, showOnStartup: true, trayMode: true }),
   };

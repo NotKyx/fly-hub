@@ -2,18 +2,34 @@
 //!
 //!   leer:      keyboard_probe read <carpeta>
 //!   una tecla: keyboard_probe key  <carpeta> <posición 0-74>
+//!   efecto:    keyboard_probe fx   <carpeta> <segundos>
 //!
+//! `fx` prueba el efecto doble, primero «encender» y después «onda», y devuelve los colores.
 //! `read` muestra la configuración sin escribir. `key` guarda la copia en esa carpeta, cambia un
 //! poco una sola tecla, comprueba que las demás siguen igual y deja todo como estaba.
 use flyhub_lib::keyboard::{read, restore, save, Usb};
+use flyhub_lib::keyfx::{Fx, Idle, Press, Spec};
 
 fn main() -> Result<(), String> {
     let a: Vec<String> = std::env::args().collect();
-    let [_, mode, dir, rest @ ..] = a.as_slice() else { return Err("Uso: keyboard_probe read|key <carpeta> [posición]".into()) };
+    let [_, mode, dir, rest @ ..] = a.as_slice() else { return Err("Uso: keyboard_probe read|key|fx <carpeta> [posición o segundos]".into()) };
     let dir = std::path::Path::new(dir);
     let mut usb = Usb::open()?.ok_or("El teclado no está conectado, o falta FLYHUB_REAL_KEYBOARD=1.")?;
     let before = read(&mut usb, dir)?;
     println!("{}", serde_json::to_string(&before).map_err(|e| e.to_string())?);
+    if mode == "fx" {
+        let wait = std::time::Duration::from_secs(rest.first().and_then(|n| n.parse().ok()).unwrap_or(10));
+        let mut spec = Spec { idle: Idle::Breathing, idle_color: [0, 90, 255], press: Press::Fade, press_color: [255, 60, 0], speed: 50, brightness: before.config.light.brightness };
+        let fx = Fx::start(spec, dir.to_path_buf(), Some(usb))?;
+        std::thread::sleep(wait);
+        (spec.idle, spec.press) = (Idle::Wave, Press::Ripple);
+        println!("cambio en marcha: {}", fx.change(spec));
+        std::thread::sleep(wait);
+        drop(fx);
+        let mut usb = Usb::open()?.ok_or("El teclado se desconectó.")?;
+        println!("todo como al principio: {}", read(&mut usb, dir)?.config == before.config);
+        return Ok(());
+    }
     if mode != "key" {
         return Ok(());
     }
