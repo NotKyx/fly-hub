@@ -3,18 +3,20 @@
 //!
 //! OpenRGB solo permite un modo para toda la placa. El controlador, en cambio, acepta un modo
 //! de hardware por zona (Escáner, Pila, Neón...), que corre en la propia placa. Fly Hub 3 lo
-//! escribía por HID con `hidapi.dll` (la que trae OpenRGB), mientras OpenRGB seguía abierto.
+//! escribía por HID con hidapi (la biblioteca que trae OpenRGB), mientras OpenRGB seguía abierto.
 //!
 //! Comandos: 0x11 lee una zona, 0x10 escribe una zona, 0x12 guarda en la memoria del
 //! controlador. Paquetes de 65 bytes (el primero es el identificador de reporte, 0).
 
 use std::ffi::{c_char, c_int, c_void, CString};
-use std::path::{Path, PathBuf};
+use std::path::Path;
+use std::time::{Duration, Instant};
 
 const READ_ZONE: u8 = 0x11;
 const WRITE_ZONE: u8 = 0x10;
 const COMMIT: u8 = 0x12;
 const TIMEOUT_MS: c_int = 800;
+const REPLY_WAIT: Duration = Duration::from_millis(250);
 /// El controlador tiene como máximo 8 zonas.
 pub const MAX_ZONES: usize = 8;
 
@@ -52,13 +54,27 @@ pub fn hid_path(location: &str) -> Option<String> {
 }
 
 /// Algunas zonas esperan verde-rojo-azul. Se deduce comparando lo que la zona guarda con el color
-/// que reporta OpenRGB; la tapa I/O usa siempre rojo-verde-azul.
-pub fn infer_rgb_order(zone_name: &str, raw: [u8; 3], expected: [u8; 3]) -> bool {
+/// que reporta OpenRGB; la tapa I/O usa siempre rojo-verde-azul. Si no se distingue (en modo directo
+/// la placa siempre devuelve blanco), vale el orden que OpenRGB tiene configurado.
+pub fn infer_rgb_order(zone_name: &str, raw: [u8; 3], expected: [u8; 3], configured: Option<bool>) -> bool {
     if zone_name.eq_ignore_ascii_case("IO Cover") {
         return true;
     }
     let d = |a: [u8; 3]| -> i32 { (0..3).map(|i| (i32::from(a[i]) - i32::from(expected[i])).pow(2)).sum() };
-    d(raw) <= d([raw[1], raw[0], raw[2]])
+    let (same, swapped) = (d(raw), d([raw[1], raw[0], raw[2]]));
+    if same == swapped { configured.unwrap_or(true) } else { same < swapped }
+}
+
+/// Orden de una zona en la configuración de OpenRGB (`RGSwap`: verdadero = rojo-verde-azul).
+fn order_in(config: &str, zone_name: &str) -> Option<bool> {
+    let v: serde_json::Value = serde_json::from_str(config).ok()?;
+    v.get("ASRock Polychrome USB")?.get("RGSwap")?.get(zone_name)?.as_bool()
+}
+
+/// La placa envía sin parar mensajes vacíos con el número de la última zona; la respuesta de
+/// verdad llega entre ellos y trae datos.
+fn is_zone_reply(r: &[u8], zone: u8) -> bool {
+    r.len() >= 9 && r[3] == zone && r[4..].iter().any(|b| *b != 0)
 }
 
 pub fn read_packet(zone: u8) -> [u8; 65] {
@@ -108,12 +124,6 @@ type Write = unsafe extern "C" fn(*mut c_void, *const u8, usize) -> c_int;
 type ReadTimeout = unsafe extern "C" fn(*mut c_void, *mut u8, usize, c_int) -> c_int;
 type Close = unsafe extern "C" fn(*mut c_void);
 
-/// `hidapi.dll` junto al OpenRGB incluido.
-pub fn hidapi_dll() -> Option<PathBuf> {
-    let dir = crate::engine::locate_openrgb()?.parent()?.to_path_buf();
-    Some(dir.join("hidapi.dll")).filter(|p| p.is_file())
-}
-
 /// Conexión abierta con el controlador. Se cierra sola.
 pub struct Device {
     lib: libloading::Library,
@@ -122,8 +132,8 @@ pub struct Device {
 
 impl Device {
     pub fn open(dll: &Path, path: &str) -> Result<Device, String> {
-        // SAFETY: hidapi.dll es la biblioteca que acompaña a OpenRGB; se usan sus funciones públicas.
-        let lib = unsafe { libloading::Library::new(dll) }.map_err(|e| format!("No se pudo cargar hidapi.dll: {e}"))?;
+        // SAFETY: es la biblioteca que acompaña a OpenRGB; se usan sus funciones públicas.
+        let lib = unsafe { libloading::Library::new(dll) }.map_err(|e| format!("No se pudo cargar la biblioteca USB: {e}"))?;
         let c = CString::new(path).map_err(|_| "Ruta USB inválida.".to_string())?;
         let handle = unsafe {
             let open: libloading::Symbol<OpenPath> = lib.get(b"hid_open_path\0").map_err(|e| e.to_string())?;
@@ -138,12 +148,18 @@ impl Device {
     fn transfer(&mut self, packet: &[u8; 65]) -> Result<Vec<u8>, String> {
         unsafe {
             let write: libloading::Symbol<Write> = self.lib.get(b"hid_write\0").map_err(|e| e.to_string())?;
-            let read: libloading::Symbol<ReadTimeout> = self.lib.get(b"hid_read_timeout\0").map_err(|e| e.to_string())?;
             if write(self.handle, packet.as_ptr(), packet.len()) < 0 {
                 return Err("No se pudo enviar el mensaje al controlador ASRock.".into());
             }
+        }
+        self.receive(TIMEOUT_MS)
+    }
+
+    fn receive(&mut self, timeout_ms: c_int) -> Result<Vec<u8>, String> {
+        unsafe {
+            let read: libloading::Symbol<ReadTimeout> = self.lib.get(b"hid_read_timeout\0").map_err(|e| e.to_string())?;
             let mut buf = [0u8; 64];
-            let n = read(self.handle, buf.as_mut_ptr(), buf.len(), TIMEOUT_MS);
+            let n = read(self.handle, buf.as_mut_ptr(), buf.len(), timeout_ms);
             if n < 0 {
                 return Err("El controlador ASRock no respondió.".into());
             }
@@ -152,7 +168,15 @@ impl Device {
     }
 
     pub fn read_zone(&mut self, zone: u8) -> Result<ZoneState, String> {
-        let r = self.transfer(&read_packet(zone))?;
+        let mut r = self.transfer(&read_packet(zone))?;
+        let end = Instant::now() + REPLY_WAIT;
+        while !is_zone_reply(&r, zone) && Instant::now() < end {
+            let next = self.receive(REPLY_WAIT.as_millis() as c_int)?;
+            if next.is_empty() {
+                break;
+            }
+            r = next;
+        }
         if r.len() < 9 {
             return Err(format!("La zona {} no respondió con datos completos.", zone + 1));
         }
@@ -218,15 +242,21 @@ pub fn apply_zones(c: &crate::openrgb::parser::Controller, looks: &[crate::zones
     if todo.is_empty() {
         return Ok(0);
     }
-    let dll = hidapi_dll().ok_or("No se encontró hidapi.dll junto al motor.")?;
+    if !crate::engine::usb_allowed() {
+        return Err("Versión de desarrollo: el hardware real está bloqueado.".into());
+    }
+    let dll = crate::engine::usb_library().ok_or("No se encontró la biblioteca USB junto al motor.")?;
     let path = hid_path(&c.location).ok_or("La placa no publicó una ruta USB Polychrome.")?;
     let mut d = Device::open(&dll, &path)?;
+    let config = std::env::var_os("APPDATA")
+        .and_then(|a| std::fs::read_to_string(Path::new(&a).join("OpenRGB").join("OpenRGB.json")).ok())
+        .unwrap_or_default();
     for (i, _, (mode, rgb, speed)) in &todo {
         let order = match st.order.get(i) {
             Some(o) => *o,
             None => {
                 let s = d.read_zone(*i)?;
-                let o = c.zones.get(*i as usize).map(|z| infer_rgb_order(&z.name, s.raw, dominant(c, z))).unwrap_or(true);
+                let o = c.zones.get(*i as usize).map(|z| infer_rgb_order(&z.name, s.raw, dominant(c, z), order_in(&config, &z.name))).unwrap_or(true);
                 st.order.insert(*i, o);
                 o
             }
@@ -278,8 +308,25 @@ mod tests {
 
     #[test]
     fn colour_order_follows_what_the_zone_stores() {
-        assert!(infer_rgb_order("PCB", [255, 0, 0], [255, 0, 0]));
-        assert!(!infer_rgb_order("PCB", [0, 255, 0], [255, 0, 0]));
-        assert!(infer_rgb_order("IO Cover", [0, 255, 0], [255, 0, 0]));
+        assert!(infer_rgb_order("PCB", [255, 0, 0], [255, 0, 0], Some(false)));
+        assert!(!infer_rgb_order("PCB", [0, 255, 0], [255, 0, 0], Some(true)));
+        assert!(infer_rgb_order("IO Cover", [0, 255, 0], [255, 0, 0], Some(false)));
+        // En modo directo la placa devuelve blanco: decide la configuración de OpenRGB.
+        assert!(!infer_rgb_order("RGB LED 1 Header", [255; 3], [255, 0, 0], Some(false)));
+        assert!(infer_rgb_order("PCB", [255; 3], [255, 0, 0], Some(true)));
+        assert!(infer_rgb_order("PCB", [255; 3], [255, 0, 0], None));
+        let config = r#"{"ASRock Polychrome USB":{"RGSwap":{"PCB":true,"RGB LED 1 Header":false}}}"#;
+        assert_eq!((order_in(config, "PCB"), order_in(config, "RGB LED 1 Header"), order_in(config, "Otra"), order_in("", "PCB")), (Some(true), Some(false), None, None));
+    }
+
+    #[test]
+    fn empty_messages_are_not_taken_as_a_reply() {
+        let mut r = [0u8; 64];
+        r[3] = 2;
+        assert!(!is_zone_reply(&r, 2));
+        r[4..10].copy_from_slice(&[1, 0x16, 0xE3, 0xFF, 0x80, 0xFF]);
+        assert!(is_zone_reply(&r, 2));
+        assert!(!is_zone_reply(&r, 3));
+        assert!(!is_zone_reply(&[], 0));
     }
 }

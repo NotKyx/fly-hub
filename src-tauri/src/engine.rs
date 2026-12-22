@@ -2,7 +2,7 @@
 //! Se abre solo cuando hace falta, en un puerto libre de 127.0.0.1, y se cierra al terminar.
 
 use std::net::{SocketAddr, TcpListener};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::OnceLock;
 use std::thread;
@@ -83,6 +83,22 @@ fn external_addr() -> Option<SocketAddr> {
         return None;
     }
     std::env::var("FLYHUB_ENGINE_ADDR").ok()?.parse().ok()
+}
+
+/// Si se puede hablar por USB con los componentes sin pasar por OpenRGB. En desarrollo no, y nunca
+/// con el motor simulado: sus datos llevan la ruta USB de una placa real.
+pub fn usb_allowed() -> bool {
+    !cfg!(debug_assertions) || (external_addr().is_none() && std::env::var("FLYHUB_ALLOW_REAL_ENGINE").as_deref() == Ok("1"))
+}
+
+/// La biblioteca USB (hidapi) que acompaña a OpenRGB.
+pub fn usb_library() -> Option<PathBuf> {
+    usb_library_in(locate_openrgb()?.parent()?)
+}
+
+/// Desde OpenRGB 1.1 se llama `hidapi-hotplug.dll`; antes, `hidapi.dll`. Las funciones son las mismas.
+fn usb_library_in(dir: &Path) -> Option<PathBuf> {
+    ["hidapi-hotplug.dll", "hidapi.dll"].iter().map(|n| dir.join(n)).find(|p| p.is_file())
 }
 
 impl Default for Engine {
@@ -276,6 +292,18 @@ pub fn pawnio_installed() -> bool {
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_the_usb_library_with_its_old_and_new_name() {
+        let dir = std::env::temp_dir().join(format!("flyhub-usb-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(usb_library_in(&dir), None);
+        for name in ["hidapi.dll", "hidapi-hotplug.dll"] {
+            std::fs::write(dir.join(name), b"").unwrap();
+            assert_eq!(usb_library_in(&dir), Some(dir.join(name)));
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn system_programs_use_their_full_path() {

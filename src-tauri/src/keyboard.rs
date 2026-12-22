@@ -308,12 +308,6 @@ type Write = unsafe extern "C" fn(*mut c_void, *const u8, usize) -> c_int;
 type Read = unsafe extern "C" fn(*mut c_void, *mut u8, usize, c_int) -> c_int;
 type Close = unsafe extern "C" fn(*mut c_void);
 
-/// La biblioteca USB que acompaña a OpenRGB. Cambió de nombre en OpenRGB 1.1.
-fn library() -> Option<PathBuf> {
-    let dir = crate::engine::locate_openrgb()?.parent()?.to_path_buf();
-    ["hidapi-hotplug.dll", "hidapi.dll"].iter().map(|n| dir.join(n)).find(|p| p.is_file())
-}
-
 pub struct Usb {
     lib: libloading::Library,
     handle: *mut c_void,
@@ -326,7 +320,7 @@ impl Usb {
         if cfg!(debug_assertions) && std::env::var("FLYHUB_REAL_KEYBOARD").as_deref() != Ok("1") {
             return Ok(None);
         }
-        let dll = library().ok_or("No se encontró la biblioteca USB junto al motor.")?;
+        let dll = crate::engine::usb_library().ok_or("No se encontró la biblioteca USB junto al motor.")?;
         // SAFETY: se carga por ruta completa la biblioteca incluida con OpenRGB y se usan sus
         // funciones públicas. Las rutas se copian antes de liberar la lista.
         unsafe {
