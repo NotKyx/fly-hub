@@ -1440,7 +1440,7 @@ async function openKeyboard() {
   try {
     const state = await api.keyboardRead();
     if (!state) { btn.hidden = true; toast('El teclado ya no está conectado.'); return; }
-    kbd = { state, draft: clone(state.config), sel: new Set(), tab: 'keys', show: 'actuation', busy: false, asked: null };
+    kbd = { state, draft: clone(state.config), sel: new Set(), tab: 'keys', busy: false, asked: null };
   } catch (e) { toast(errText(e)); return; } finally { btn.disabled = false; }
   ['#keyboard-card', '#kbd-scrim'].forEach((q) => { $(q).classList.remove('closing'); $(q).hidden = false; });
   renderKeyboard();
@@ -1551,9 +1551,13 @@ function paintKeys() {
     const at = +b.dataset.at, k = kbd.draft.keys[at], old = kbd.state.config.keys[at], numbers = kbd.tab === 'keys';
     b.setAttribute('aria-pressed', String(kbd.sel.has(at)));
     if (!f.on || !kbd.colors) b.style.setProperty('--k', kbdLed(at) || 'transparent');
-    b.classList.toggle('changed', numbers && JSON.stringify(k) !== JSON.stringify(old));
     b.classList.toggle('own', kbd.tab === 'light' && f.on && !!f.own[at]);
-    b.querySelector('small').textContent = !numbers ? '' : kbd.show === 'actuation' || k.rapid ? short(k[kbd.show]) : '—';
+    b.querySelectorAll('small').forEach((n) => {
+      const v = n.dataset.v, on = numbers && (v === 'actuation' || k.rapid);
+      n.textContent = !on ? '' : v === 'rapid' ? '' : short(k[v]);
+      n.classList.toggle('on', on);
+      n.classList.toggle('changed', on && k[v] !== old[v]);
+    });
   }
 }
 // Mientras la ventana está abierta, muestra cómo baja cada tecla y, con el efecto doble, sus luces.
@@ -1716,7 +1720,7 @@ function kbdGrid() {
       onpointerdown: (e) => { if (e.button) return; e.currentTarget.releasePointerCapture?.(e.pointerId); paint = !kbd.sel.has(at); last = [e.clientX, e.clientY]; mark(at, paint); },
       // El ratón ya se atendió arriba; `detail` es 0 cuando se pulsa con el teclado.
       onclick: (e) => { if (e.detail === 0) mark(at, !kbd.sel.has(at)); },
-    }, el('span', {}, name), el('small'));
+    }, el('span', {}, name), ['actuation', 'rapid', 'press', 'release'].map((v) => el('small', { 'data-v': v })));
   })))), el('div', { class: 'kbd-lip', 'aria-hidden': 'true' }, 'MADLIONS'));
 }
 function renderKeyboard() {
@@ -1732,8 +1736,7 @@ function renderKeyboard() {
   if (kbd.tab === 'keys') {
     $('#kbd-body').replaceChildren(
       el('div', { class: 'kbd-tools' }, tools,
-        el('div', { class: 'kbd-show' }, el('span', {}, 'Ver en mm'), el('div', { class: 'segmented dense', id: 'kbd-show', role: 'radiogroup', 'aria-label': 'Valor que muestra cada tecla' }, [['actuation', 'Actuación'], ['press', 'Volver a pulsar'], ['release', 'Soltar']].map(([id, name]) =>
-          el('button', { class: 'seg', role: 'radio', 'aria-checked': String(kbd.show === id), onclick: () => { kbd.show = id; renderKeyboard(); $('#kbd-show [aria-checked=true]').focus(); } }, name))))),
+        el('p', { class: 'kbd-legend' }, el('i', { 'data-v': 'actuation' }, 'Actuación'), el('i', { 'data-v': 'press' }, 'Volver a pulsar'), el('i', { 'data-v': 'release' }, 'Soltar'), el('i', { 'data-v': 'rapid' }, 'Rapid Trigger'), 'en mm')),
       kbdGrid(), el('div', { id: 'kbd-keys' }));
     renderKeyPanel();
   } else if (kbd.tab === 'light') {

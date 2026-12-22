@@ -5,7 +5,7 @@ Fly Hub está en pruebas y mejora constante. Aquí se anota lo que cambia en cad
 ## 4.5.0 · 22 de diciembre de 2026
 
 - Teclado MADLIONS por USB: cambia el punto de actuación, Rapid Trigger, las zonas muertas y las luces sin abrir su página web. Eliges las teclas en pantalla y nada se escribe hasta que pulsas **Guardar en el teclado**.
-- La pantalla del teclado se divide en **Teclas**, **Luces** y **Zonas muertas**. Cada tecla muestra el valor que elijas ver, y hay ajustes rápidos para escribir, jugar o usarlo para todo. El teclado en pantalla tiene la forma del real y es el mismo en todas las pestañas.
+- La pantalla del teclado se divide en **Teclas**, **Luces** y **Zonas muertas**. Cada tecla muestra su actuación, su Rapid Trigger y cuánto hay que moverla para repetir y para soltar, y hay ajustes rápidos para escribir, jugar o usarlo para todo. El teclado en pantalla tiene la forma del real y es el mismo en todas las pestañas.
 - Al pulsar una tecla de verdad, se ve en pantalla cuánto baja, también en el dibujo del interruptor.
 - En **Luces** puedes elegir teclas y dar a cada grupo su propio color.
 - **Efecto doble** para el teclado: uno en reposo y otro al pulsar, con doce efectos en reposo, seis al pulsar y ocho combinaciones listas. Puedes dar efectos propios a las teclas que elijas. Lo dibuja Fly Hub, así que tiene que seguir abierto. No lee las teclas de Windows ni guarda la animación en el teclado.
