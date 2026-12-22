@@ -220,10 +220,12 @@
     <header class="kbd-head">
       <h2 id="kbd-title" tabindex="-1">Teclado MADLIONS</h2>
       <p class="upd-versions" id="kbd-sub"></p>
+      <div class="kbd-tabs" id="kbd-tabs" role="tablist" aria-label="Secciones del teclado"></div>
     </header>
-    <div class="kbd-body" id="kbd-body"></div>
+    <div class="kbd-body" id="kbd-body" role="tabpanel"></div>
     <footer class="kbd-foot">
       <p class="kbd-status" id="kbd-status" role="status"></p>
+      <button class="ghost" id="kbd-undo" hidden>Descartar cambios</button>
       <button class="ghost" id="kbd-restore" hidden>Restaurar copia</button>
       <button class="primary" id="kbd-save">Guardar en el teclado</button>
     </footer>
