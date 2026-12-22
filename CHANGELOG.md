@@ -2,15 +2,12 @@
 
 Fly Hub está en pruebas y mejora constante. Aquí se anota lo que cambia en cada versión.
 
-## Próxima versión
-
-- Placas ASRock: los efectos por zona vuelven a funcionar dentro de la propia placa. Desde la 4.2.8, Fly Hub los animaba por software y tenía que quedar abierto.
-
 ## 4.5.0 · 22 de diciembre de 2026
 
 - Teclado MADLIONS por USB: cambia el punto de actuación, Rapid Trigger, las zonas muertas y las luces sin abrir su página web. Eliges las teclas en pantalla y nada se escribe hasta que pulsas **Guardar en el teclado**.
 - Antes del primer cambio se guarda una copia de la configuración del teclado, y **Restaurar copia** la recupera. Después de cada cambio se vuelve a leer el teclado para comprobar que quedó bien.
 - En versiones del teclado sin probar, Fly Hub solo muestra la configuración.
+- Placas ASRock: los efectos por zona vuelven a funcionar dentro de la propia placa. Desde la 4.2.8, Fly Hub los animaba por software y tenía que quedar abierto.
 
 ## 4.4.0 · 19 de diciembre de 2026
 
