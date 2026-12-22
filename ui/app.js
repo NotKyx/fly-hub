@@ -1542,7 +1542,6 @@ function paintKeys() {
   const short = (v) => (v / 100).toLocaleString('es-CL', { minimumFractionDigits: 2 });
   const grid = $('#kbd-body .kbd-grid'), f = kbdFx();
   if (!grid) return;
-  grid.classList.toggle('numbers', kbd.tab === 'keys');
   grid.style.setProperty('--power', `${Math.round(35 + (f.on ? f : kbd.draft.light).brightness / KBD_BRIGHT * 65)}%`);
   document.querySelectorAll('.kbd-preset').forEach((b, i) => {
     const values = Object.entries(KBD_PRESETS[i][2]);
