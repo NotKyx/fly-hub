@@ -119,7 +119,7 @@
     },
     openReportPage: async () => {},
     onEngine: async (cb) => { engineCb = cb; return () => {}; },
-    checkUpdate: async () => ({ version: '4.5.0', notes: 'Pantalla de actualización con progreso.\nColores puros y selector de color completo.\nLluvia en dos colores para la RAM.' }),
+    checkUpdate: async () => ({ version: '4.6.0', notes: 'Pantalla de actualización con progreso.\nColores puros y selector de color completo.\nLluvia en dos colores para la RAM.' }),
     // Demo: simula la descarga de 12 MB y la instalación.
     installUpdate: async () => {
       const total = 12_400_000;
@@ -140,7 +140,7 @@
         ] },
       { deviceId: 'demo:corsair', name: 'Memoria Corsair', supported: true, effect: 'native', color: '#FFFFFF', brightness: 100, speed: 100, note: '', native: { mode: 'Rain', colors: ['#FFFFFF', '#FF0000'], direction: 3 } },
     ],
-    environment: async () => ({ elevated: true, pawnio: pawnioReady, pawnioVersion: pawnioReady ? '2.2.0' : null, version: '4.4.0' }),
+    environment: async () => ({ elevated: true, pawnio: pawnioReady, pawnioVersion: pawnioReady ? '2.2.0' : null, version: '4.5.0' }),
     installPawnio: async () => {
       const total = 3_410_960;
       for (let i = 1; i <= 10; i++) { pawnioCb({ stage: 'download', downloaded: total * i / 10, total }); await wait(120); }
